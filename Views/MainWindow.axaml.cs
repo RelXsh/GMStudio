@@ -31,10 +31,47 @@ public partial class MainWindow : Window
         _savedState = Board.DocumentState;
         Board.DocumentChanged += (_, _) => UpdateTitle();
         Board.EditNoteRequested += OnEditNote;
+        Board.EditInitiativeRequested += OnEditInitiative;
         UpdateTitle();
     }
 
     private void OnAddRectangle(object? sender, RoutedEventArgs e) => Board.AddRectangle();
+
+    private async void OnAddInitiativeTracker(object? sender, RoutedEventArgs e)
+    {
+        if (Board.IsInteracting)
+            return;
+
+        var editor = new InitiativeEditor(new InitiativeState([], null), creating: true);
+        var state = await editor.ShowDialog<InitiativeState?>(this);
+        if (state != null)
+            Board.AddInitiativeTracker(state);
+        Board.Focus();
+    }
+
+    private async void OnEditInitiative(InitiativeTrackerObject tracker)
+    {
+        var editor = new InitiativeEditor(tracker.State, creating: false);
+        var state = await editor.ShowDialog<InitiativeState?>(this);
+        if (state != null)
+            Board.EditInitiative(tracker, state);
+        Board.Focus();
+    }
+
+    private async void OnAddImage(object? sender, RoutedEventArgs e) => await RunFileActionAsync(async () =>
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Add image",
+            AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType("PNG or JPEG image") { Patterns = ["*.png", "*.jpg", "*.jpeg"] }]
+        });
+        if (files.Count == 0)
+            return;
+
+        await using var stream = await files[0].OpenReadAsync();
+        Board.AddImage(await ImageObject.ReadAsync(stream));
+    });
 
     private async void OnAddNote(object? sender, RoutedEventArgs e)
     {

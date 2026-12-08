@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
+using System.Linq;
 using GMStudio.Core;
 using GMStudio.Models;
 using GMStudio.Models.Board;
@@ -44,6 +45,7 @@ public class BoardViewport : Control
 
     internal event EventHandler? DocumentChanged;
     internal event Action<TextNoteObject>? EditNoteRequested;
+    internal event Action<InitiativeTrackerObject>? EditInitiativeRequested;
     internal bool IsInteracting => _mode != InteractionMode.Idle;
     internal (object? Edit, Point Position, double Zoom) DocumentState =>
         (_undoHistory.TryPeek(out var edit) ? edit : null, _camera.Position, _camera.Zoom);
@@ -126,7 +128,7 @@ public class BoardViewport : Control
         double cx = bounds.X + bounds.Width / 2;
         double cy = bounds.Y + bounds.Height / 2;
 
-        return new()
+        var handles = new Dictionary<ResizeHandle, Rect>()
         {
             [ResizeHandle.TopLeft] =
                 Handle(bounds.Left, bounds.Top),
@@ -152,6 +154,21 @@ public class BoardViewport : Control
             [ResizeHandle.Left] =
                 Handle(bounds.Left, cy)
         };
+
+        if (_selectedObject is ImageObject image)
+        {
+            if (image.IsLocked)
+                handles.Clear();
+            else
+            {
+                handles.Remove(ResizeHandle.Top);
+                handles.Remove(ResizeHandle.Right);
+                handles.Remove(ResizeHandle.Bottom);
+                handles.Remove(ResizeHandle.Left);
+            }
+        }
+
+        return handles;
     }
 
     private void DrawObjects(DrawingContext context)
@@ -164,6 +181,10 @@ public class BoardViewport : Control
 
             if (obj is TextNoteObject note)
                 DrawTextNote(context, note, bounds);
+            else if (obj is ImageObject image)
+                context.DrawImage(image.Bitmap, bounds);
+            else if (obj is InitiativeTrackerObject tracker)
+                DrawInitiativeTracker(context, tracker, bounds);
             else
                 context.DrawRectangle(Brushes.SlateBlue, null, bounds);
         }
@@ -171,6 +192,67 @@ public class BoardViewport : Control
 
     private static readonly IBrush NoteBackground = new SolidColorBrush(Color.Parse("#FFF0BC"));
     private static readonly IBrush NoteForeground = new SolidColorBrush(Color.Parse("#292317"));
+    private static readonly IBrush TrackerBackground = new SolidColorBrush(Color.Parse("#252933"));
+    private static readonly IBrush TrackerButton = new SolidColorBrush(Color.Parse("#39465B"));
+    private static readonly IBrush TrackerActive = new SolidColorBrush(Color.Parse("#315963"));
+    private static readonly string[] TrackerActions = ["Step", "Sort", "Null everything", "Edit roster"];
+
+    private Rect TrackerActionBounds(Rect bounds, int action)
+    {
+        double scale = _camera.Zoom;
+        double width = (bounds.Width - 38 * scale) / TrackerActions.Length;
+        return new Rect(bounds.X + 10 * scale + action * (width + 6 * scale), bounds.Y + 34 * scale,
+            width, 28 * scale);
+    }
+
+    private void DrawInitiativeTracker(DrawingContext context, InitiativeTrackerObject tracker, Rect bounds)
+    {
+        double scale = _camera.Zoom;
+        using var clip = context.PushClip(bounds);
+        context.DrawRectangle(TrackerBackground, null, bounds);
+        DrawTrackerText(context, "Initiative", new Rect(bounds.X + 10 * scale, bounds.Y + 7 * scale,
+            bounds.Width - 20 * scale, 22 * scale), 15 * scale);
+
+        for (int action = 0; action < TrackerActions.Length; action++)
+        {
+            Rect button = TrackerActionBounds(bounds, action);
+            context.DrawRectangle(TrackerButton, null, button, 4 * scale, 4 * scale);
+            DrawTrackerText(context, TrackerActions[action], button.Deflate(new Thickness(4 * scale)),
+                11 * scale, TextAlignment.Center);
+        }
+
+        var state = tracker.State;
+        double rowHeight = 24 * scale;
+        int visible = Math.Max(1, (int)Math.Min(int.MaxValue, (bounds.Height - 74 * scale) / rowHeight));
+        int first = Math.Max(0, state.ActiveIndex - visible + 1);
+        for (int index = first; index < state.Entries.Length && index - first < visible; index++)
+        {
+            var entry = state.Entries[index];
+            var row = new Rect(bounds.X + 10 * scale, bounds.Y + 69 * scale + (index - first) * rowHeight,
+                bounds.Width - 20 * scale, rowHeight);
+            if (entry.Id == state.ActiveId)
+                context.DrawRectangle(TrackerActive, null, row);
+
+            DrawTrackerText(context, entry.Name, new Rect(row.X + 5 * scale, row.Y + 3 * scale,
+                row.Width - 66 * scale, row.Height - 3 * scale), 13 * scale);
+            DrawTrackerText(context, entry.Initiative?.ToString() ?? "—",
+                new Rect(row.Right - 57 * scale, row.Y + 3 * scale, 52 * scale, row.Height - 3 * scale),
+                13 * scale, TextAlignment.Right);
+        }
+
+        if (state.Entries.Length == 0)
+            DrawTrackerText(context, "No combatants", new Rect(bounds.X + 10 * scale, bounds.Y + 72 * scale,
+                bounds.Width - 20 * scale, 22 * scale), 13 * scale);
+    }
+
+    private static void DrawTrackerText(DrawingContext context, string text, Rect bounds, double fontSize,
+        TextAlignment alignment = TextAlignment.Left)
+    {
+        using var layout = new TextLayout(text, Typeface.Default, fontSize, Brushes.White,
+            textAlignment: alignment, textTrimming: TextTrimming.CharacterEllipsis,
+            maxWidth: bounds.Width, maxHeight: bounds.Height, maxLines: 1);
+        layout.Draw(context, bounds.Position);
+    }
 
     private void DrawTextNote(DrawingContext context, TextNoteObject note, Rect bounds)
     {
@@ -293,19 +375,29 @@ public class BoardViewport : Control
             return;
         }
 
+        if (_selectedObject is ImageObject image)
+        {
+            ResizeImage(image, delta);
+            return;
+        }
+
         double left = _editStartBounds.Left;
         double right = _editStartBounds.Right;
         double top = _editStartBounds.Top;
         double bottom = _editStartBounds.Bottom;
+        double minimumWidth = _selectedObject is InitiativeTrackerObject
+            ? InitiativeTrackerObject.MinimumWidth : MinimumObjectSize;
+        double minimumHeight = _selectedObject is InitiativeTrackerObject
+            ? InitiativeTrackerObject.MinimumHeight : MinimumObjectSize;
 
         if (_resizeHandle is ResizeHandle.TopLeft or ResizeHandle.Left or ResizeHandle.BottomLeft)
-            left = Math.Min(left + delta.X, right - MinimumObjectSize);
+            left = Math.Min(left + delta.X, right - minimumWidth);
         if (_resizeHandle is ResizeHandle.TopRight or ResizeHandle.Right or ResizeHandle.BottomRight)
-            right = Math.Max(right + delta.X, left + MinimumObjectSize);
+            right = Math.Max(right + delta.X, left + minimumWidth);
         if (_resizeHandle is ResizeHandle.TopLeft or ResizeHandle.Top or ResizeHandle.TopRight)
-            top = Math.Min(top + delta.Y, bottom - MinimumObjectSize);
+            top = Math.Min(top + delta.Y, bottom - minimumHeight);
         if (_resizeHandle is ResizeHandle.BottomLeft or ResizeHandle.Bottom or ResizeHandle.BottomRight)
-            bottom = Math.Max(bottom + delta.Y, top + MinimumObjectSize);
+            bottom = Math.Max(bottom + delta.Y, top + minimumHeight);
 
         _selectedObject.Position = new Point(left, top);
         _selectedObject.Size = new Size(
@@ -313,6 +405,22 @@ public class BoardViewport : Control
                 ? _editStartBounds.Width : right - left,
             top == _editStartBounds.Top && bottom == _editStartBounds.Bottom
                 ? _editStartBounds.Height : bottom - top);
+    }
+
+    private void ResizeImage(ImageObject image, Vector delta)
+    {
+        bool fromLeft = _resizeHandle is ResizeHandle.TopLeft or ResizeHandle.BottomLeft;
+        bool fromTop = _resizeHandle is ResizeHandle.TopLeft or ResizeHandle.TopRight;
+        Rect original = _editStartBounds;
+        var diagonal = new Vector(fromLeft ? -original.Width : original.Width,
+            fromTop ? -original.Height : original.Height);
+        double minimumScale = Math.Min(1, MinimumObjectSize / Math.Min(original.Width, original.Height));
+        double scale = Math.Max(minimumScale, 1 + (delta.X * diagonal.X + delta.Y * diagonal.Y)
+            / (diagonal.X * diagonal.X + diagonal.Y * diagonal.Y));
+        var size = new Size(original.Width * scale, original.Height * scale);
+        var position = new Point(fromLeft ? original.Right - size.Width : original.Left,
+            fromTop ? original.Bottom - size.Height : original.Top);
+        ApplyBounds(image, new Rect(position, size));
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -344,13 +452,13 @@ public class BoardViewport : Control
                 else
                 {
                     SetSelection(_scene.HitTest(worldPoint));
-                    if (_selectedObject != null)
+                    if (_selectedObject != null && _selectedObject is not ImageObject { IsLocked: true })
                         _mode = InteractionMode.Dragging;
 
                     SetResizeCursor(ResizeHandle.None);
                 }
 
-                if (_selectedObject != null)
+                if (_mode != InteractionMode.Idle && _selectedObject != null)
                 {
                     _editStartIndex = _scene.Objects.IndexOf(_selectedObject);
                     if (_editStartIndex != _scene.Objects.Count - 1)
@@ -361,6 +469,13 @@ public class BoardViewport : Control
                 }
 
                 InvalidateVisual();
+                if (_mode == InteractionMode.Dragging && _selectedObject is InitiativeTrackerObject tracker
+                    && HandleTrackerPress(tracker, point.Position, e.ClickCount == 2))
+                {
+                    e.Handled = true;
+                    return;
+                }
+
                 if (e.ClickCount == 2 && _mode == InteractionMode.Dragging && _selectedObject is TextNoteObject note)
                 {
                     EndInteraction();
@@ -466,6 +581,54 @@ public class BoardViewport : Control
 
     public void AddRectangle() => AddObject(new RectangleObject());
 
+    internal void AddImage(byte[] data) => AddObject(new ImageObject(data));
+
+    internal void AddInitiativeTracker(InitiativeState state) =>
+        AddObject(new InitiativeTrackerObject { State = state });
+
+    internal void EditInitiative(InitiativeTrackerObject tracker, InitiativeState state)
+    {
+        if (IsInteracting || !_scene.Objects.Contains(tracker))
+            return;
+
+        var before = tracker.State;
+        if (before.ActiveId == state.ActiveId && before.Entries.SequenceEqual(state.Entries))
+            return;
+
+        tracker.State = state;
+        RecordEdit(new BoardEdit(() => tracker.State = before, () => tracker.State = state));
+        InvalidateVisual();
+    }
+
+    private bool HandleTrackerPress(InitiativeTrackerObject tracker, Point point, bool doubleClick)
+    {
+        Rect bounds = GetScreenBounds(tracker);
+        for (int action = 0; action < TrackerActions.Length; action++)
+        {
+            if (!TrackerActionBounds(bounds, action).Contains(point))
+                continue;
+
+            EndInteraction();
+            if (action == 3)
+                EditInitiativeRequested?.Invoke(tracker);
+            else
+                EditInitiative(tracker, action switch
+                {
+                    0 => tracker.State.Step(),
+                    1 => tracker.State.Sort(),
+                    _ => tracker.State.ClearInitiative()
+                });
+            return true;
+        }
+
+        if (!doubleClick)
+            return false;
+
+        EndInteraction();
+        EditInitiativeRequested?.Invoke(tracker);
+        return true;
+    }
+
     internal void AddNote(string text) => AddObject(new TextNoteObject { Text = text });
 
     internal void EditNote(TextNoteObject note, string text)
@@ -544,7 +707,16 @@ public class BoardViewport : Control
         if (_mode != InteractionMode.Idle || e.Handled)
             return;
 
-        if (e.Key == Key.F2 && e.KeyModifiers == KeyModifiers.None && _selectedObject is TextNoteObject note)
+        if (e.Key == Key.L && e.KeyModifiers == KeyModifiers.None && _selectedObject is ImageObject image)
+        {
+            bool before = image.IsLocked;
+            image.IsLocked = !before;
+            RecordEdit(new BoardEdit(() => image.IsLocked = before, () => image.IsLocked = !before));
+            SetResizeCursor(ResizeHandle.None);
+            InvalidateVisual();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.F2 && e.KeyModifiers == KeyModifiers.None && _selectedObject is TextNoteObject note)
         {
             e.Handled = true;
             EditNoteRequested?.Invoke(note);

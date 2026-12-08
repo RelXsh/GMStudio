@@ -29,6 +29,10 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
                     obj.Size.Width, obj.Size.Height),
                 TextNoteObject note => new BoardItem(note.Id, "textNote", note.Position.X, note.Position.Y,
                     note.Size.Width, note.Size.Height, note.Text),
+                ImageObject image => new BoardItem(image.Id, "image", image.Position.X, image.Position.Y,
+                    image.Size.Width, image.Size.Height, ImageData: image.Data, IsLocked: image.IsLocked),
+                InitiativeTrackerObject tracker => new BoardItem(tracker.Id, "initiativeTracker", tracker.Position.X,
+                    tracker.Position.Y, tracker.Size.Width, tracker.Size.Height, Tracker: tracker.State),
                 _ => throw new InvalidDataException("The board contains an unsupported object type.")
             }).ToArray());
 
@@ -42,6 +46,8 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
             {
                 "rectangle" => new RectangleObject { Id = item.Id },
                 "textNote" => new TextNoteObject { Id = item.Id, Text = item.Text! },
+                "image" => new ImageObject(item.ImageData!) { Id = item.Id, IsLocked = item.IsLocked },
+                "initiativeTracker" => new InitiativeTrackerObject { Id = item.Id, State = item.Tracker! },
                 _ => throw new InvalidDataException($"Unsupported board object type ({item.Type}).")
             };
             obj.Position = new Point(item.X, item.Y);
@@ -105,7 +111,12 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
 
             if (item.Type == "textNote" && item.Text == null)
                 throw new InvalidDataException("A text note is missing its text.");
-            if (item.Type is not ("rectangle" or "textNote"))
+            if (item.Type == "image" && (item.ImageData == null || item.ImageData.Length is <= 0 or > ImageObject.MaximumBytes))
+                throw new InvalidDataException("An embedded image is missing or exceeds 20 MiB.");
+            if (item.Type == "initiativeTracker" && (item.Tracker?.IsValid() != true
+                || item.Width < InitiativeTrackerObject.MinimumWidth || item.Height < InitiativeTrackerObject.MinimumHeight))
+                throw new InvalidDataException("An initiative tracker contains invalid combatant data.");
+            if (item.Type is not ("rectangle" or "textNote" or "image" or "initiativeTracker"))
                 throw new InvalidDataException($"Unsupported board object type ({item.Type}).");
         }
     }
@@ -115,4 +126,5 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
 }
 
 internal sealed record BoardCamera(double X, double Y, double Zoom);
-internal sealed record BoardItem(Guid Id, string Type, double X, double Y, double Width, double Height, string? Text = null);
+internal sealed record BoardItem(Guid Id, string Type, double X, double Y, double Width, double Height,
+    string? Text = null, byte[]? ImageData = null, bool IsLocked = false, InitiativeState? Tracker = null);
