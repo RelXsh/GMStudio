@@ -1,0 +1,118 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Avalonia;
+using GMStudio.Core;
+using GMStudio.Models.Board;
+
+namespace GMStudio.Models;
+
+internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[] Objects)
+{
+    private const int CurrentVersion = 1;
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true,
+        RespectRequiredConstructorParameters = true
+    };
+
+    internal static BoardDocument Empty { get; } = new(CurrentVersion, new BoardCamera(0, 0, 1), []);
+
+    internal static BoardDocument Capture(List<BoardObject> objects, Camera2D camera) =>
+        new(CurrentVersion, new BoardCamera(camera.Position.X, camera.Position.Y, camera.Zoom),
+            objects.ConvertAll(obj => obj switch
+            {
+                RectangleObject => new BoardItem(obj.Id, "rectangle", obj.Position.X, obj.Position.Y,
+                    obj.Size.Width, obj.Size.Height),
+                TextNoteObject note => new BoardItem(note.Id, "textNote", note.Position.X, note.Position.Y,
+                    note.Size.Width, note.Size.Height, note.Text),
+                _ => throw new InvalidDataException("The board contains an unsupported object type.")
+            }).ToArray());
+
+    internal List<BoardObject> CreateObjects()
+    {
+        Validate();
+        var objects = new List<BoardObject>(Objects.Length);
+        foreach (var item in Objects)
+        {
+            BoardObject obj = item.Type switch
+            {
+                "rectangle" => new RectangleObject { Id = item.Id },
+                "textNote" => new TextNoteObject { Id = item.Id, Text = item.Text! },
+                _ => throw new InvalidDataException($"Unsupported board object type ({item.Type}).")
+            };
+            obj.Position = new Point(item.X, item.Y);
+            obj.Size = new Size(item.Width, item.Height);
+            objects.Add(obj);
+        }
+
+        return objects;
+    }
+
+    internal static async Task<BoardDocument> ReadAsync(string path)
+    {
+        await using var stream = File.OpenRead(path);
+        var document = await JsonSerializer.DeserializeAsync<BoardDocument>(stream, JsonOptions)
+            ?? throw new InvalidDataException("The board file is empty.");
+        document.Validate();
+        return document;
+    }
+
+    internal async Task WriteAsync(string path)
+    {
+        Validate();
+        string directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        string temporary = Path.Combine(directory, $".gmstudio-{Guid.NewGuid():N}.tmp");
+
+        try
+        {
+            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                await JsonSerializer.SerializeAsync(stream, this, JsonOptions);
+                stream.Flush(flushToDisk: true);
+            }
+
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporary))
+                File.Delete(temporary);
+        }
+    }
+
+    private void Validate()
+    {
+        if (Version != CurrentVersion)
+            throw new InvalidDataException($"Unsupported board file version ({Version}).");
+        if (Camera == null || !ValidCoordinate(Camera.X) || !ValidCoordinate(Camera.Y)
+            || !double.IsFinite(Camera.Zoom) || Camera.Zoom is < 0.1 or > 5)
+            throw new InvalidDataException("The saved camera view is invalid.");
+        if (Objects == null)
+            throw new InvalidDataException("The board has no object list.");
+
+        var ids = new HashSet<Guid>();
+        foreach (var item in Objects)
+        {
+            if (item == null || item.Id == Guid.Empty || !ids.Add(item.Id)
+                || !ValidCoordinate(item.X) || !ValidCoordinate(item.Y)
+                || !ValidCoordinate(item.Width) || !ValidCoordinate(item.Height)
+                || item.Width <= 0 || item.Height <= 0)
+                throw new InvalidDataException("The board contains invalid object data.");
+
+            if (item.Type == "textNote" && item.Text == null)
+                throw new InvalidDataException("A text note is missing its text.");
+            if (item.Type is not ("rectangle" or "textNote"))
+                throw new InvalidDataException($"Unsupported board object type ({item.Type}).");
+        }
+    }
+
+    // Keep saved coordinates within the range where grid steps remain representable.
+    private static bool ValidCoordinate(double value) => Math.Abs(value) <= 1e12;
+}
+
+internal sealed record BoardCamera(double X, double Y, double Zoom);
+internal sealed record BoardItem(Guid Id, string Type, double X, double Y, double Width, double Height, string? Text = null);

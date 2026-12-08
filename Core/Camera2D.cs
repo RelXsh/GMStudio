@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Avalonia;
 
 namespace GMStudio.Core;
@@ -26,6 +26,12 @@ public class Camera2D
             (screen.X - ViewportCenter.X) / Zoom + Position.X,
             (screen.Y - ViewportCenter.Y) / Zoom + Position.Y
         );
+    }
+
+    internal void RestoreView(Point position, double zoom)
+    {
+        Position = position;
+        Zoom = zoom;
     }
 
     public void Pan(Vector screenDelta)

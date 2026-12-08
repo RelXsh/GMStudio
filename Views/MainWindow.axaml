@@ -17,6 +17,18 @@
         <vm:MainViewModel />
     </Design.DataContext>
 
-	<controls:BoardViewport />
+    <DockPanel x:Name="Editor">
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="8">
+            <Button Content="New" Click="OnNewBoard" />
+            <Button Content="Open…" Click="OnOpenBoard" />
+            <Button Content="Save" Click="OnSaveBoard" />
+            <Button Content="Save as…" Click="OnSaveBoardAs" />
+            <Button Content="Add rectangle" Click="OnAddRectangle" />
+            <Button Content="Add note" Click="OnAddNote" ToolTip.Tip="Edit a note with F2 or double-click" />
+            <Button Content="Delete" Click="OnDeleteSelection"
+                    IsEnabled="{Binding #Board.HasSelection}" ToolTip.Tip="Delete selected object (Del)" />
+        </StackPanel>
+        <controls:BoardViewport x:Name="Board" />
+    </DockPanel>
 	
 </Window>

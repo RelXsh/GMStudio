@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
 using GMStudio.Core;
 using GMStudio.Models;
 using GMStudio.Models.Board;
@@ -21,10 +22,12 @@ public class BoardViewport : Control
     private BoardObject? _selectedObject;
     private InteractionMode _mode = InteractionMode.Idle;
     private IPointer? _activePointer;
-    private Vector _dragOffset;
+    private readonly Stack<BoardEdit> _undoHistory = new();
+    private readonly Stack<BoardEdit> _redoHistory = new();
     private ResizeHandle _resizeHandle;
-    private Rect _resizeStartBounds;
-    private Point _resizeStartPointer;
+    private Rect _editStartBounds;
+    private Point _editStartPointer;
+    private int _editStartIndex;
 
     private const double MinimumObjectSize = 24;
     private static readonly Cursor HorizontalResizeCursor = new(StandardCursorType.SizeWestEast);
@@ -33,6 +36,35 @@ public class BoardViewport : Control
     private static readonly Cursor NortheastResizeCursor = new(StandardCursorType.TopRightCorner);
 
     private Point _lastPointer;
+
+    private sealed record BoardEdit(Action Undo, Action Redo);
+
+    public static readonly DirectProperty<BoardViewport, bool> HasSelectionProperty =
+        AvaloniaProperty.RegisterDirect<BoardViewport, bool>(nameof(HasSelection), board => board.HasSelection);
+
+    internal event EventHandler? DocumentChanged;
+    internal event Action<TextNoteObject>? EditNoteRequested;
+    internal bool IsInteracting => _mode != InteractionMode.Idle;
+    internal (object? Edit, Point Position, double Zoom) DocumentState =>
+        (_undoHistory.TryPeek(out var edit) ? edit : null, _camera.Position, _camera.Zoom);
+
+    internal BoardDocument CaptureDocument() => BoardDocument.Capture(_scene.Objects, _camera);
+
+    internal void ReplaceDocument(BoardDocument document)
+    {
+        var objects = document.CreateObjects();
+        _scene.Objects.Clear();
+        _scene.Objects.AddRange(objects);
+        _camera.RestoreView(new Point(document.Camera.X, document.Camera.Y), document.Camera.Zoom);
+        _undoHistory.Clear();
+        _redoHistory.Clear();
+        SetSelection(null);
+        SetResizeCursor(ResizeHandle.None);
+        InvalidateVisual();
+    }
+
+    private bool _hasSelection;
+    public bool HasSelection => _hasSelection;
 
     private static readonly IBrush BackgroundBrush =
         new SolidColorBrush(Color.Parse("#18181B"));
@@ -43,6 +75,7 @@ public class BoardViewport : Control
     public BoardViewport()
     {
         ClipToBounds = true;
+        Focusable = true;
         _scene.Objects.Add(new RectangleObject
         {
             Position = new Point(-250, -100),
@@ -125,8 +158,36 @@ public class BoardViewport : Control
     {
         foreach (var obj in _scene.Objects)
         {
-            context.DrawRectangle(Brushes.SlateBlue, null, GetScreenBounds(obj));
+            Rect bounds = GetScreenBounds(obj);
+            if (!bounds.Intersects(new Rect(Bounds.Size)))
+                continue;
+
+            if (obj is TextNoteObject note)
+                DrawTextNote(context, note, bounds);
+            else
+                context.DrawRectangle(Brushes.SlateBlue, null, bounds);
         }
+    }
+
+    private static readonly IBrush NoteBackground = new SolidColorBrush(Color.Parse("#FFF0BC"));
+    private static readonly IBrush NoteForeground = new SolidColorBrush(Color.Parse("#292317"));
+
+    private void DrawTextNote(DrawingContext context, TextNoteObject note, Rect bounds)
+    {
+        context.DrawRectangle(NoteBackground, null, bounds);
+        if (note.Text.Length == 0)
+            return;
+
+        double scale = _camera.Zoom;
+        Rect content = bounds.Deflate(new Thickness(10 * scale));
+        if (content.Width <= 0 || content.Height <= 0)
+            return;
+
+        using var clip = context.PushClip(content);
+        using var layout = new TextLayout(note.Text, Typeface.Default, 14 * scale,
+            NoteForeground, textWrapping: TextWrapping.Wrap, textTrimming: TextTrimming.CharacterEllipsis,
+            maxWidth: content.Width, maxHeight: content.Height);
+        layout.Draw(context, content.Position);
     }
 
     private void DrawSelection(DrawingContext context)
@@ -225,11 +286,17 @@ public class BoardViewport : Control
         if (_selectedObject == null)
             return;
 
-        Vector delta = worldPoint - _resizeStartPointer;
-        double left = _resizeStartBounds.Left;
-        double right = _resizeStartBounds.Right;
-        double top = _resizeStartBounds.Top;
-        double bottom = _resizeStartBounds.Bottom;
+        Vector delta = worldPoint - _editStartPointer;
+        if (delta == default)
+        {
+            ApplyBounds(_selectedObject, _editStartBounds);
+            return;
+        }
+
+        double left = _editStartBounds.Left;
+        double right = _editStartBounds.Right;
+        double top = _editStartBounds.Top;
+        double bottom = _editStartBounds.Bottom;
 
         if (_resizeHandle is ResizeHandle.TopLeft or ResizeHandle.Left or ResizeHandle.BottomLeft)
             left = Math.Min(left + delta.X, right - MinimumObjectSize);
@@ -241,7 +308,11 @@ public class BoardViewport : Control
             bottom = Math.Max(bottom + delta.Y, top + MinimumObjectSize);
 
         _selectedObject.Position = new Point(left, top);
-        _selectedObject.Size = new Size(right - left, bottom - top);
+        _selectedObject.Size = new Size(
+            left == _editStartBounds.Left && right == _editStartBounds.Right
+                ? _editStartBounds.Width : right - left,
+            top == _editStartBounds.Top && bottom == _editStartBounds.Bottom
+                ? _editStartBounds.Height : bottom - top);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -262,28 +333,41 @@ public class BoardViewport : Control
                 break;
 
             case PointerUpdateKind.LeftButtonPressed:
+                Focus();
                 Point worldPoint = _camera.ScreenToWorld(point.Position);
                 _resizeHandle = HitTestResizeHandle(point.Position);
-                if (_resizeHandle != ResizeHandle.None && _selectedObject is { } selected)
+                if (_resizeHandle != ResizeHandle.None)
                 {
-                    _resizeStartBounds = selected.Bounds;
-                    _resizeStartPointer = worldPoint;
                     _mode = InteractionMode.Resizing;
                     SetResizeCursor(_resizeHandle);
                 }
                 else
                 {
-                    _selectedObject = _scene.HitTest(worldPoint);
+                    SetSelection(_scene.HitTest(worldPoint));
                     if (_selectedObject != null)
-                    {
                         _mode = InteractionMode.Dragging;
-                        _dragOffset = worldPoint - _selectedObject.Position;
-                    }
 
                     SetResizeCursor(ResizeHandle.None);
                 }
 
+                if (_selectedObject != null)
+                {
+                    _editStartIndex = _scene.Objects.IndexOf(_selectedObject);
+                    if (_editStartIndex != _scene.Objects.Count - 1)
+                        MoveObject(_selectedObject, _scene.Objects.Count - 1);
+
+                    _editStartBounds = _selectedObject.Bounds;
+                    _editStartPointer = worldPoint;
+                }
+
                 InvalidateVisual();
+                if (e.ClickCount == 2 && _mode == InteractionMode.Dragging && _selectedObject is TextNoteObject note)
+                {
+                    EndInteraction();
+                    e.Handled = true;
+                    EditNoteRequested?.Invoke(note);
+                    return;
+                }
                 break;
 
             default:
@@ -329,7 +413,8 @@ public class BoardViewport : Control
 
             case InteractionMode.Dragging:
                 if (_selectedObject != null)
-                    _selectedObject.Position = _camera.ScreenToWorld(current) - _dragOffset;
+                    _selectedObject.Position = _editStartBounds.Position
+                        + (_camera.ScreenToWorld(current) - _editStartPointer);
                 break;
 
             case InteractionMode.Resizing:
@@ -373,8 +458,155 @@ public class BoardViewport : Control
             EndInteraction();
     }
 
+    private void SetSelection(BoardObject? obj)
+    {
+        _selectedObject = obj;
+        SetAndRaise(HasSelectionProperty, ref _hasSelection, obj != null);
+    }
+
+    public void AddRectangle() => AddObject(new RectangleObject());
+
+    internal void AddNote(string text) => AddObject(new TextNoteObject { Text = text });
+
+    internal void EditNote(TextNoteObject note, string text)
+    {
+        if (IsInteracting || !_scene.Objects.Contains(note) || note.Text == text)
+            return;
+
+        string before = note.Text;
+        note.Text = text;
+        RecordEdit(new BoardEdit(() => note.Text = before, () => note.Text = text));
+        InvalidateVisual();
+    }
+
+    private void AddObject(BoardObject obj)
+    {
+        if (_mode != InteractionMode.Idle)
+            return;
+
+        _camera.ViewportSize = Bounds.Size;
+        Point center = _camera.ScreenToWorld(new Rect(Bounds.Size).Center);
+        obj.Position = center - new Vector(obj.Size.Width / 2, obj.Size.Height / 2);
+        int index = _scene.Objects.Count;
+
+        InsertObject(obj, index);
+        RecordEdit(new BoardEdit(() => RemoveObject(obj), () => InsertObject(obj, index)));
+        Focus();
+    }
+
+    public bool DeleteSelection()
+    {
+        if (_mode != InteractionMode.Idle || _selectedObject is not { } obj)
+            return false;
+
+        int index = _scene.Objects.IndexOf(obj);
+        RemoveObject(obj);
+        RecordEdit(new BoardEdit(() => InsertObject(obj, index), () => RemoveObject(obj)));
+        Focus();
+        return true;
+    }
+
+    private void MoveObject(BoardObject obj, int index)
+    {
+        _scene.Objects.Remove(obj);
+        _scene.Objects.Insert(index, obj);
+    }
+
+    private void InsertObject(BoardObject obj, int index)
+    {
+        _scene.Objects.Insert(index, obj);
+        SetSelection(obj);
+        SetResizeCursor(ResizeHandle.None);
+        InvalidateVisual();
+    }
+
+    private void RemoveObject(BoardObject obj)
+    {
+        _scene.Objects.Remove(obj);
+        if (_selectedObject == obj)
+            SetSelection(null);
+
+        SetResizeCursor(ResizeHandle.None);
+        InvalidateVisual();
+    }
+
+    private void RecordEdit(BoardEdit edit)
+    {
+        _undoHistory.Push(edit);
+        _redoHistory.Clear();
+        DocumentChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+
+        if (_mode != InteractionMode.Idle || e.Handled)
+            return;
+
+        if (e.Key == Key.F2 && e.KeyModifiers == KeyModifiers.None && _selectedObject is TextNoteObject note)
+        {
+            e.Handled = true;
+            EditNoteRequested?.Invoke(note);
+        }
+        else if (e.Key == Key.Delete && e.KeyModifiers == KeyModifiers.None)
+            e.Handled = DeleteSelection();
+        else if (e.Key == Key.Z && e.KeyModifiers == KeyModifiers.Control)
+            e.Handled = ApplyHistory(_undoHistory, _redoHistory, undo: true);
+        else if ((e.Key == Key.Y && e.KeyModifiers == KeyModifiers.Control)
+                 || (e.Key == Key.Z && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift)))
+            e.Handled = ApplyHistory(_redoHistory, _undoHistory, undo: false);
+    }
+
+    private bool ApplyHistory(Stack<BoardEdit> source, Stack<BoardEdit> destination, bool undo)
+    {
+        if (!source.TryPop(out var edit))
+            return false;
+
+        if (undo)
+            edit.Undo();
+        else
+            edit.Redo();
+        destination.Push(edit);
+        DocumentChanged?.Invoke(this, EventArgs.Empty);
+        SetResizeCursor(ResizeHandle.None);
+        InvalidateVisual();
+        return true;
+    }
+
+    private static void ApplyBounds(BoardObject obj, Rect bounds)
+    {
+        obj.Position = bounds.Position;
+        obj.Size = bounds.Size;
+    }
+
+    private void ApplyObjectEdit(BoardObject obj, Rect bounds, int index)
+    {
+        ApplyBounds(obj, bounds);
+        if (_scene.Objects.IndexOf(obj) != index)
+            MoveObject(obj, index);
+    }
+
     private void EndInteraction()
     {
+        if ((_mode is InteractionMode.Dragging or InteractionMode.Resizing)
+            && _selectedObject is { } selected)
+        {
+            Rect before = _editStartBounds;
+            Rect after = selected.Bounds;
+            int previousIndex = _editStartIndex;
+            int frontIndex = _scene.Objects.Count - 1;
+            if (before != after || previousIndex != frontIndex)
+            {
+                RecordEdit(new BoardEdit(
+                    () => ApplyObjectEdit(selected, before, previousIndex),
+                    () => ApplyObjectEdit(selected, after, frontIndex)));
+            }
+        }
+
+        if (_mode == InteractionMode.Panning)
+            DocumentChanged?.Invoke(this, EventArgs.Empty);
+
         _activePointer = null;
         _mode = InteractionMode.Idle;
         _resizeHandle = ResizeHandle.None;
@@ -397,6 +629,7 @@ public class BoardViewport : Control
         double factor = Math.Pow(1.15, e.Delta.Y);
 
         _camera.ZoomAt(current, factor);
+        DocumentChanged?.Invoke(this, EventArgs.Empty);
         if (_mode == InteractionMode.Idle)
             SetResizeCursor(HitTestResizeHandle(current));
 
