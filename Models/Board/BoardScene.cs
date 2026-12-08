@@ -1,0 +1,20 @@
+﻿using GMStudio.Models.Board;
+using System.Collections.Generic;
+using Avalonia;
+namespace GMStudio.Models;
+
+public class BoardScene
+{
+    public List<BoardObject> Objects { get; } = new();
+
+    public BoardObject? HitTest(Point worldPoint)
+    {
+        for (int i = Objects.Count - 1; i >= 0; i--)
+        {
+            if (Objects[i].Bounds.Contains(worldPoint))
+                return Objects[i];
+        }
+
+        return null;
+    }
+}

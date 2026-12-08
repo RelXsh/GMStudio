@@ -1,0 +1,46 @@
+﻿using System;
+using Avalonia;
+
+namespace GMStudio.Core;
+
+public class Camera2D
+{
+    public Point Position { get; set; } = new(0, 0);
+    public double Zoom { get; private set; } = 1.0;
+    public Size ViewportSize { get; set; }
+
+    public Vector ViewportCenter =>
+        new(ViewportSize.Width / 2, ViewportSize.Height / 2);
+
+    public Point WorldToScreen(Point world)
+    {
+        return new Point(
+            (world.X - Position.X) * Zoom + ViewportCenter.X,
+            (world.Y - Position.Y) * Zoom + ViewportCenter.Y
+        );
+    }
+
+    public Point ScreenToWorld(Point screen)
+    {
+        return new Point(
+            (screen.X - ViewportCenter.X) / Zoom + Position.X,
+            (screen.Y - ViewportCenter.Y) / Zoom + Position.Y
+        );
+    }
+
+    public void Pan(Vector screenDelta)
+    {
+        Position -= screenDelta / Zoom;
+    }
+
+    public void ZoomAt(Point screenPoint, double factor)
+    {
+        Point before = ScreenToWorld(screenPoint);
+
+        Zoom = Math.Clamp(Zoom * factor, 0.1, 5.0);
+
+        Point after = ScreenToWorld(screenPoint);
+
+        Position += before - after;
+    }
+}
