@@ -20,6 +20,7 @@ CheckWidgetClipboard();
 await CheckStages();
 await CheckLegacyBoards();
 CheckImageCropGeometry();
+await CheckCounters();
 Console.WriteLine("All BoardEditor and BoardInteraction checks passed.");
 
 static void CheckGestureAndSavedState()
@@ -603,6 +604,55 @@ static void CheckImageCropGeometry()
         "Dragging outside the preview clamps the crop to the image.");
     Require(crop.Fits(pixels) && !new ImageCrop(260, 20, 50, 50).Fits(pixels)
         && !new ImageCrop(0, 0, 0, 2).Fits(pixels), "Invalid crop dimensions are rejected.");
+}
+
+static async System.Threading.Tasks.Task CheckCounters()
+{
+    var config = CounterState.Default with { Minimum = -3, Maximum = 4, Current = 3, Step = 2, ResetValue = -1 };
+    Require(config.Change(true).Current == 4 && config.WithValue(-2).Change(false).Current == -3
+        && config.Reset().Current == -1 && config.SegmentCount == 4, "Counters enforce configured limits and reset.");
+    Require((config with { EnforceMaximum = false }).Change(true).Current == 5
+        && (config with { EnforceMinimum = false }).WithValue(-8).Current == -8, "Each bound can be disabled independently.");
+    var large = config with { Minimum = long.MinValue, Maximum = long.MaxValue, Current = 0, Step = 1 };
+    Require(large.Progress == 0.5 && large.SegmentCount == CounterState.MaximumSegments
+        && large.WithValue(long.MaxValue).Change(true).Current == long.MaxValue
+        && large.WithValue(long.MinValue).Change(false).Current == long.MinValue, "Extreme ranges never overflow.");
+    Require((config with { Minimum = 4, Maximum = 4, Current = 4, ResetValue = 4 }).Progress == 1
+        && !(config with { Step = 0 }).IsValid(), "Equal endpoints and invalid steps are handled safely.");
+
+    var editor = new BoardEditor();
+    editor.Camera.ViewportSize = new Size(800, 600);
+    var interaction = new BoardInteraction(editor);
+    var counter = new CounterObject { State = config };
+    editor.AddObject(counter, new Point(0, 0));
+    var bounds = BoardGeometry.GetScreenBounds(editor.Camera, counter);
+    Point plus = CounterLayout.ActionBounds(bounds, 1, CounterAction.Plus, config.Mode).Center;
+    interaction.Press(plus, false, 1);
+    Require(interaction.Mode == InteractionMode.WidgetPress && counter.State.Current == 3,
+        "Counter buttons wait for release and do not drag.");
+    interaction.Release(plus)?.Invoke();
+    Require(counter.State.Current == 4 && editor.Undo() && counter.State == config
+        && editor.Redo() && counter.State.Current == 4, "A button adjustment is exactly one undo step.");
+    var clock = counter.State with { Mode = CounterDisplayMode.ProgressClock, Segments = 8 };
+    editor.UpdateCounter(counter, clock);
+    Require(counter.State.Current == 4 && editor.Undo() && counter.State.Mode == CounterDisplayMode.Numerical
+        && editor.Redo() && counter.State == clock, "Display modes preserve values and are undoable.");
+    editor.DuplicateSelection();
+    Require(editor.Selection is CounterObject copy && copy.Id != counter.Id && copy.State == clock,
+        "Duplication preserves settings and creates an independent counter.");
+    var clipboard = BoardDocument.FromClipboardData(editor.CaptureSelection().ToClipboardData());
+    editor.PasteWidgets(clipboard);
+    Require(editor.Selection is CounterObject pasted && pasted.Id != counter.Id && pasted.State == clock,
+        "Clipboard paste retains the counter configuration.");
+    string path = Path.Combine(Path.GetTempPath(), $"gmstudio-counter-{Guid.NewGuid():N}.gmboard");
+    try
+    {
+        await editor.CaptureDocument().WriteAsync(path);
+        editor.ReplaceDocument(await BoardDocument.ReadAsync(path));
+        Require(editor.Objects.OfType<CounterObject>().Count(item => item.State == clock) == 3,
+            "Counter settings survive a board file round-trip.");
+    }
+    finally { File.Delete(path); }
 }
 
 static void Require(bool condition, string message)

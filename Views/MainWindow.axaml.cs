@@ -47,6 +47,13 @@ public partial class MainWindow : Window
         Board.EditInitiativeRequested += OnEditInitiative;
         Board.EditEnemyRequested += OnEditEnemy;
         Board.EditStageRequested += async stage => await EditStageAsync(stage);
+        Board.EditCounterRequested += async (counter, valueOnly) =>
+        {
+            var dialog = new CounterEditor(counter.State, valueOnly);
+            if (await dialog.ShowDialog<CounterState?>(this) is { } state)
+                Board.UpdateCounter(counter, state);
+            Board.Focus();
+        };
         Board.CropImageRequested += async image =>
         {
             var cropEditor = new ImageCropEditor(image);

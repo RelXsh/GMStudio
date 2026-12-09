@@ -53,6 +53,7 @@ public class BoardViewport : Control
     internal event Action<EnemyStatBlockObject>? EditEnemyRequested;
     internal event Action<StageObject>? EditStageRequested;
     internal event Action<ImageObject>? CropImageRequested;
+    internal event Action<CounterObject, bool>? EditCounterRequested;
     internal event Action<string>? ClipboardFailed;
     internal bool IsInteracting => _interaction.Mode != InteractionMode.Idle;
     internal IEnumerable<StageObject> Stages => _editor.Objects.OfType<StageObject>();
@@ -101,6 +102,7 @@ public class BoardViewport : Control
         _interaction.EditEnemyRequested += enemy => EditEnemyRequested?.Invoke(enemy);
         _interaction.EditStageRequested += stage => EditStageRequested?.Invoke(stage);
         _interaction.CropImageRequested += image => CropImageRequested?.Invoke(image);
+        _interaction.EditCounterRequested += (counter, valueOnly) => EditCounterRequested?.Invoke(counter, valueOnly);
         ClipToBounds = true;
         Focusable = true;
         _editor.SelectionChanged += (_, _) =>
@@ -297,6 +299,14 @@ public class BoardViewport : Control
     }
 
     internal void AddDiceTray() => AddObject(new DiceTrayObject());
+
+    internal void AddCounter(CounterState state) => AddObject(new CounterObject { State = state });
+
+    internal void UpdateCounter(CounterObject counter, CounterState state)
+    {
+        if (!IsInteracting)
+            _editor.UpdateCounter(counter, state);
+    }
 
     internal void AddEnemy(EnemyStats state) => AddObject(new EnemyStatBlockObject { State = state });
 

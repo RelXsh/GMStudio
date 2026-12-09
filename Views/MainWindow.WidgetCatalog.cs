@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using GMStudio.Models;
 
 namespace GMStudio.Views;
 
@@ -28,7 +29,17 @@ public partial class MainWindow
         new("diceTray", "Dice tray", "roll d4 d6 d8 d10 d12 d20 d100", Immediate(Board.AddDiceTray)),
         new("enemyStatBlock", "Enemy stat block", "monster portrait properties", AddEnemyAsync),
         new("stage", "Stage", "region comment section navigation", () => EditStageAsync(null),
-            "Group a region of the board and assign a navigation number")
+            "Group a region of the board and assign a navigation number"),
+        new("counter", "Counter", "number score quantity", Immediate(() => Board.AddCounter(CounterState.Default))),
+        new("healthTracker", "Health tracker", "counter hp health progress bar", Immediate(() => Board.AddCounter(
+            CounterState.Default with { Title = "Health", Current = 20, Maximum = 20, ResetValue = 20,
+                Accent = 0xFFEE8793, Mode = CounterDisplayMode.ProgressBar }))),
+        new("resourceTracker", "Resource tracker", "counter ammo currency progress bar", Immediate(() => Board.AddCounter(
+            CounterState.Default with { Title = "Resource", Current = 10, Maximum = 10, ResetValue = 10,
+                Mode = CounterDisplayMode.ProgressBar }))),
+        new("clock6", "Segment progress clock", "counter clock", Immediate(() => Board.AddCounter(CounterState.ProgressClock))),
+        new("countdown", "Countdown tracker", "counter timer ticks", Immediate(() => Board.AddCounter(
+            CounterState.Default with { Title = "Countdown", Current = 6, ResetValue = 6, ShowMaximum = true })))
     ];
 
     private static Func<Task> Immediate(Action create) => () =>

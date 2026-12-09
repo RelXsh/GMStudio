@@ -33,6 +33,7 @@ internal sealed class BoardInteraction(BoardEditor editor)
     internal event Action<EnemyStatBlockObject>? EditEnemyRequested;
     internal event Action<StageObject>? EditStageRequested;
     internal event Action<ImageObject>? CropImageRequested;
+    internal event Action<CounterObject, bool>? EditCounterRequested;
 
     internal ResizeHandle GetResizeCursor(Point point) => Mode switch
     {
@@ -116,6 +117,16 @@ internal sealed class BoardInteraction(BoardEditor editor)
     private WidgetHitZone? HitTestWidget(BoardObject obj, Point point, int clickCount)
     {
         Rect bounds = BoardGeometry.GetScreenBounds(Camera, obj);
+        if (obj is CounterObject counter)
+        {
+            foreach (var action in CounterLayout.Actions)
+            {
+                var button = CounterLayout.ActionBounds(bounds, Camera.Zoom * counter.LayoutScale, action, counter.State.Mode);
+                if (button.Contains(point))
+                    return new WidgetHitZone(button, () => ActivateCounter(counter, action), BringToFront: false);
+            }
+        }
+
         if (obj is ImageObject { IsLocked: false } image && clickCount == 2)
             return new WidgetHitZone(bounds, () => CropImageRequested?.Invoke(image), BringToFront: false);
 
@@ -175,6 +186,26 @@ internal sealed class BoardInteraction(BoardEditor editor)
             return new WidgetHitZone(bounds, () => EditNoteRequested?.Invoke(note));
 
         return null;
+    }
+
+    private void ActivateCounter(CounterObject counter, CounterAction action)
+    {
+        switch (action)
+        {
+            case CounterAction.Edit:
+            case CounterAction.Value:
+                EditCounterRequested?.Invoke(counter, action == CounterAction.Value);
+                break;
+            case CounterAction.Minus:
+                editor.UpdateCounter(counter, counter.State.Change(increase: false));
+                break;
+            case CounterAction.Plus:
+                editor.UpdateCounter(counter, counter.State.Change(increase: true));
+                break;
+            case CounterAction.Reset:
+                editor.UpdateCounter(counter, counter.State.Reset());
+                break;
+        }
     }
 
     private void ActivateTracker(InitiativeTrackerObject tracker, TrackerAction action)
@@ -349,6 +380,7 @@ internal sealed class BoardInteraction(BoardEditor editor)
             DiceTrayObject => (DiceTrayObject.MinimumWidth, DiceTrayObject.MinimumHeight),
             EnemyStatBlockObject => (EnemyStatBlockObject.MinimumWidth, EnemyStatBlockObject.MinimumHeight),
             StageObject => (StageObject.MinimumWidth, StageObject.MinimumHeight),
+            CounterObject => (CounterObject.MinimumWidth, CounterObject.MinimumHeight),
             _ => (MinimumObjectSize, MinimumObjectSize)
         };
         minimumWidth *= SelectedObject.LayoutScale;

@@ -261,6 +261,16 @@ internal sealed class BoardEditor
         RecordEdit(new BoardEdit(() => image.SetCrop(beforeCrop, beforeSize), () => image.SetCrop(crop, afterSize)));
     }
 
+    internal void UpdateCounter(CounterObject counter, CounterState state)
+    {
+        var before = counter.State;
+        if (before == state || !_scene.Objects.Contains(counter) || !state.IsValid())
+            return;
+
+        counter.State = state;
+        RecordEdit(new BoardEdit(() => counter.State = before, () => counter.State = state));
+    }
+
     internal int BringToFront(BoardObject obj)
     {
         int previousIndex = _scene.Objects.IndexOf(obj);

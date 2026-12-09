@@ -75,6 +75,8 @@ internal sealed class BoardRenderer(Camera2D camera)
                 DrawInitiativeTracker(context, tracker, bounds);
             else if (obj is DiceTrayObject tray)
                 DrawDiceTray(context, tray, bounds);
+            else if (obj is CounterObject counter)
+                CounterRenderer.Draw(context, counter, bounds, _camera.Zoom * counter.LayoutScale);
             else if (obj is EnemyStatBlockObject enemy)
                 DrawEnemyStatBlock(context, enemy, bounds);
             else
@@ -238,7 +240,7 @@ internal sealed class BoardRenderer(Camera2D camera)
                 bounds.Width - 20 * scale, 22 * scale), 13 * scale);
     }
 
-    private static void DrawWidgetText(DrawingContext context, string text, Rect bounds, double fontSize,
+    internal static void DrawWidgetText(DrawingContext context, string text, Rect bounds, double fontSize,
         TextAlignment alignment = TextAlignment.Left, IBrush? foreground = null)
     {
         using var layout = new TextLayout(text, Typeface.Default, fontSize, foreground ?? Brushes.White,

@@ -16,6 +16,7 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
     private const int ScaledWidgetsVersion = 2;
     private const int StagesVersion = 3;
     private const int ImageCropVersion = 4;
+    private const int CounterVersion = 5;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -44,9 +45,12 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
                 Enemy: new SavedEnemy(enemy.State.Name, enemy.State.Portrait?.Data, enemy.State.Properties)),
             StageObject stage => new BoardItem(stage.Id, "stage", stage.Position.X, stage.Position.Y,
                 stage.Size.Width, stage.Size.Height, Stage: stage.Style),
+            CounterObject counter => new BoardItem(counter.Id, "counter", counter.Position.X, counter.Position.Y,
+                counter.Size.Width, counter.Size.Height, Counter: counter.State),
             _ => throw new InvalidDataException("The board contains an unsupported object type.")
         }) with { LayoutScale = obj.LayoutScale }).ToArray();
-        int version = items.Any(item => item.Crop != null) ? ImageCropVersion
+        int version = items.Any(item => item.Counter != null) ? CounterVersion
+            : items.Any(item => item.Crop != null) ? ImageCropVersion
             : items.Any(item => item.Stage != null) ? StagesVersion
             : items.Any(item => item.LayoutScale != 1) ? ScaledWidgetsVersion : OriginalVersion;
         return new BoardDocument(version,
@@ -75,6 +79,7 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
                 "diceTray" => new DiceTrayObject { Id = id },
                 "enemyStatBlock" => new EnemyStatBlockObject { Id = id, State = item.Enemy!.CreateState() },
                 "stage" => new StageObject { Id = id, Style = item.Stage! },
+                "counter" => new CounterObject { Id = id, State = item.Counter! },
                 _ => throw new InvalidDataException($"Unsupported board object type ({item.Type}).")
             };
             obj.Position = new Point(item.X, item.Y);
@@ -120,7 +125,7 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
 
     private void Validate()
     {
-        if (Version is not (OriginalVersion or ScaledWidgetsVersion or StagesVersion or ImageCropVersion))
+        if (Version is < OriginalVersion or > CounterVersion)
             throw new InvalidDataException($"Unsupported board file version ({Version}).");
         if (Camera == null || !ValidCoordinate(Camera.X) || !ValidCoordinate(Camera.Y)
             || !double.IsFinite(Camera.Zoom) || Camera.Zoom is < 0.1 or > 5)
@@ -160,7 +165,10 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
                 || !item.FitsLayout(StageObject.MinimumWidth, StageObject.MinimumHeight)
                 || (stage.Hotkey is int number && (number is < 1 or > 9 || !stageHotkeys.Add(number)))))
                 throw new InvalidDataException("A stage has invalid data or a duplicate navigation number.");
-            if (item.Type is not ("rectangle" or "textNote" or "image" or "initiativeTracker" or "diceTray" or "enemyStatBlock" or "stage"))
+            if (item.Type == "counter" && (Version < CounterVersion || item.Counter?.IsValid() != true
+                || !item.FitsLayout(CounterObject.MinimumWidth, CounterObject.MinimumHeight)))
+                throw new InvalidDataException("A counter contains invalid settings or dimensions.");
+            if (item.Type is not ("rectangle" or "textNote" or "image" or "initiativeTracker" or "diceTray" or "enemyStatBlock" or "stage" or "counter"))
                 throw new InvalidDataException($"Unsupported board object type ({item.Type}).");
         }
     }
@@ -172,7 +180,8 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
 internal sealed record BoardCamera(double X, double Y, double Zoom);
 internal sealed record BoardItem(Guid Id, string Type, double X, double Y, double Width, double Height,
     string? Text = null, byte[]? ImageData = null, bool IsLocked = false, InitiativeState? Tracker = null,
-    SavedEnemy? Enemy = null, double LayoutScale = 1, StageStyle? Stage = null, ImageCrop? Crop = null)
+    SavedEnemy? Enemy = null, double LayoutScale = 1, StageStyle? Stage = null, ImageCrop? Crop = null,
+    CounterState? Counter = null)
 {
     internal bool FitsLayout(double width, double height) =>
         Width / LayoutScale + 1e-8 >= width && Height / LayoutScale + 1e-8 >= height;
