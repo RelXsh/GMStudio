@@ -3,11 +3,16 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using GMStudio.Core;
 using GMStudio.Models;
 using GMStudio.Models.Board;
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
@@ -25,6 +30,8 @@ public class BoardViewport : Control
     private BoardObject? SelectedObject => _editor.Selection;
     private readonly BoardInteraction _interaction;
     private readonly StageNavigation _stageNavigation;
+    private readonly DispatcherTimer _cameraTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
+    private readonly Stopwatch _cameraClock = new();
     private IPointer? _activePointer;
     private readonly SemaphoreSlim _clipboardCommands = new(1);
     private int _documentGeneration;
@@ -47,6 +54,7 @@ public class BoardViewport : Control
     internal event Action<StageObject>? EditStageRequested;
     internal event Action<string>? ClipboardFailed;
     internal bool IsInteracting => _interaction.Mode != InteractionMode.Idle;
+    internal IEnumerable<StageObject> Stages => _editor.Objects.OfType<StageObject>();
     internal (object? Edit, Point Position, double Zoom) DocumentState
     {
         get
@@ -65,6 +73,7 @@ public class BoardViewport : Control
     internal void ReplaceDocument(BoardDocument document)
     {
         ResetStageNavigation();
+        InterruptCameraTransition();
         _editor.ReplaceDocument(document);
         _documentGeneration++;
         SetResizeCursor(ResizeHandle.None);
@@ -79,6 +88,13 @@ public class BoardViewport : Control
         _renderer = new BoardRenderer(Camera);
         _interaction = new BoardInteraction(_editor);
         _stageNavigation = new StageNavigation(_editor);
+        _cameraTimer.Tick += (_, _) =>
+        {
+            _stageNavigation.Advance(_cameraClock.Elapsed);
+            _cameraClock.Restart();
+            UpdateCameraTimer();
+            InvalidateVisual();
+        };
         _interaction.EditNoteRequested += note => EditNoteRequested?.Invoke(note);
         _interaction.EditInitiativeRequested += tracker => EditInitiativeRequested?.Invoke(tracker);
         _interaction.EditEnemyRequested += enemy => EditEnemyRequested?.Invoke(enemy);
@@ -125,6 +141,7 @@ public class BoardViewport : Control
         if (kind is not (PointerUpdateKind.LeftButtonPressed or PointerUpdateKind.MiddleButtonPressed))
             return;
 
+        InterruptCameraTransition();
         BoardPressStarting?.Invoke();
         bool middleButton = kind == PointerUpdateKind.MiddleButtonPressed;
         if (!middleButton)
@@ -213,16 +230,23 @@ public class BoardViewport : Control
 
     internal bool IsStageHotkeyAvailable(int number, StageObject? stage) => _editor.IsStageHotkeyAvailable(number, stage);
 
-    internal bool NavigateToStage(int number, bool peek)
+    internal bool NavigateToStage(int number, bool peek) => StartNavigation(() => _stageNavigation.Press(number, peek));
+
+    internal bool JumpToStage(StageObject stage) => StartNavigation(() => _stageNavigation.JumpTo(stage));
+
+    internal bool FitBoard() => StartNavigation(_stageNavigation.FitBoard);
+
+    private bool StartNavigation(Func<bool> navigate)
     {
         if (IsInteracting)
             return false;
 
         Camera.ViewportSize = Bounds.Size;
-        if (!_stageNavigation.Press(number, peek))
+        if (!navigate())
             return false;
 
         SetResizeCursor(ResizeHandle.None);
+        UpdateCameraTimer();
         InvalidateVisual();
         return true;
     }
@@ -236,8 +260,38 @@ public class BoardViewport : Control
     private bool RefreshAfterPeek(bool restored)
     {
         if (restored)
+        {
+            UpdateCameraTimer();
             InvalidateVisual();
+        }
         return restored;
+    }
+
+    private void UpdateCameraTimer()
+    {
+        if (!_stageNavigation.IsTransitioning)
+        {
+            _cameraTimer.Stop();
+            _cameraClock.Reset();
+        }
+        else if (!_cameraTimer.IsEnabled)
+        {
+            _cameraClock.Restart();
+            _cameraTimer.Start();
+        }
+    }
+
+    private void InterruptCameraTransition()
+    {
+        _stageNavigation.InterruptTransition();
+        UpdateCameraTimer();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        ResetStageNavigation();
+        InterruptCameraTransition();
+        base.OnDetachedFromVisualTree(e);
     }
 
     internal void AddDiceTray() => AddObject(new DiceTrayObject());
@@ -422,6 +476,7 @@ public class BoardViewport : Control
             return;
         }
 
+        InterruptCameraTransition();
         Camera.ViewportSize = Bounds.Size;
         Point current = e.GetPosition(this);
         _interaction.Zoom(current, e.Delta.Y);

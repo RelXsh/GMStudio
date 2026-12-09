@@ -28,8 +28,25 @@
         </WrapPanel>
         <DockPanel DockPanel.Dock="Right" Background="#202127" LastChildFill="False">
             <Border DockPanel.Dock="Right" Padding="8" BorderBrush="#343640" BorderThickness="1,0,0,0">
-                <Button x:Name="GalleryToggle" Content="Widgets" VerticalAlignment="Top"
-                        Click="OnToggleGallery" ToolTip.Tip="Widget gallery (Shift+A)" />
+                <StackPanel Spacing="6">
+                    <Button x:Name="GalleryToggle" Content="Widgets" HorizontalAlignment="Stretch"
+                            Click="OnToggleGallery" ToolTip.Tip="Widget gallery (Shift+A)" />
+                    <Button Content="Stages" HorizontalAlignment="Stretch" Click="OnToggleStagePanel"
+                            ToolTip.Tip="Stage navigation" />
+                </StackPanel>
+            </Border>
+            <Border x:Name="StagePanel" DockPanel.Dock="Right" Width="244" Padding="12" IsVisible="False"
+                    BorderBrush="#343640" BorderThickness="1,0,0,0">
+                <DockPanel>
+                    <Button DockPanel.Dock="Top" Content="Fit board (0)" Click="OnFitBoard"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Margin="0,0,0,12" />
+                    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Spacing="8">
+                            <StackPanel x:Name="StageEntries" Spacing="6" />
+                            <TextBlock x:Name="NoStages" Text="No stages on this board." TextWrapping="Wrap" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
             </Border>
             <Border x:Name="WidgetGallery" DockPanel.Dock="Right" Width="244" Padding="12" IsVisible="False"
                     BorderBrush="#343640" BorderThickness="1,0,0,0">

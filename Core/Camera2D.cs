@@ -36,11 +36,11 @@ public class Camera2D
         Zoom = zoom;
     }
 
-    internal void Fit(Rect bounds, double padding)
+    internal (Point Position, double Zoom) GetFitView(Rect bounds, double padding)
     {
         double width = Math.Max(1, ViewportSize.Width - 2 * padding);
         double height = Math.Max(1, ViewportSize.Height - 2 * padding);
-        RestoreView(bounds.Center, Math.Clamp(Math.Min(width / bounds.Width, height / bounds.Height),
+        return (bounds.Center, Math.Clamp(Math.Min(width / bounds.Width, height / bounds.Height),
             MinimumZoom, MaximumZoom));
     }
 

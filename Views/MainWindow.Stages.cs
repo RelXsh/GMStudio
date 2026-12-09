@@ -1,7 +1,10 @@
+using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using GMStudio.Models;
@@ -10,12 +13,71 @@ namespace GMStudio.Views;
 
 public partial class MainWindow
 {
+    private sealed record StageEntry(StageObject Stage, StageStyle Style);
+    private StageEntry[] _shownStages = [];
+
     private static int? StageNumber(Key key) => key switch
     {
-        >= Key.D1 and <= Key.D9 => key - Key.D0,
-        >= Key.NumPad1 and <= Key.NumPad9 => key - Key.NumPad0,
+        >= Key.D0 and <= Key.D9 => key - Key.D0,
+        >= Key.NumPad0 and <= Key.NumPad9 => key - Key.NumPad0,
         _ => null
     };
+
+    private void OnToggleStagePanel(object? sender, RoutedEventArgs e)
+    {
+        StagePanel.IsVisible = !StagePanel.IsVisible;
+        if (StagePanel.IsVisible)
+        {
+            WidgetGallery.IsVisible = false;
+            RefreshStageList();
+        }
+
+        Board.Focus();
+    }
+
+    private void OnFitBoard(object? sender, RoutedEventArgs e)
+    {
+        Board.FitBoard();
+        Board.Focus();
+    }
+
+    private void RefreshStageList()
+    {
+        var entries = Board.Stages.Select(stage => new StageEntry(stage, stage.Style))
+            .OrderBy(entry => entry.Style.Hotkey ?? 10)
+            .ThenBy(entry => entry.Style.Title, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
+        if (_shownStages.SequenceEqual(entries))
+            return;
+
+        _shownStages = entries;
+        StageEntries.Children.Clear();
+        NoStages.IsVisible = entries.Length == 0;
+        foreach (var entry in entries)
+        {
+            var title = new TextBlock { Text = entry.Style.Title, TextTrimming = TextTrimming.CharacterEllipsis };
+            string shortcut = entry.Style.Hotkey?.ToString() ?? "—";
+            var badge = new TextBlock { Text = shortcut, Margin = new Thickness(8, 0, 0, 0) };
+            Grid.SetColumn(badge, 1);
+            var button = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Content = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { title, badge } }
+            };
+            string help = entry.Style.Hotkey is int number
+                ? $"{entry.Style.Title} · {number} to jump, Shift+{number} to peek"
+                : $"{entry.Style.Title} · No shortcut";
+            ToolTip.SetTip(button, help);
+            Avalonia.Automation.AutomationProperties.SetName(button, help);
+            button.Click += (_, _) =>
+            {
+                Board.JumpToStage(entry.Stage);
+                Board.Focus();
+            };
+            StageEntries.Children.Add(button);
+        }
+    }
 
     private void OnStageKeyUp(object? sender, KeyEventArgs e)
     {

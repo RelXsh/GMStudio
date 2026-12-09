@@ -21,15 +21,6 @@ internal sealed class BoardRenderer(Camera2D camera)
         var viewport = new Rect(_camera.ViewportSize);
         context.FillRectangle(BackgroundBrush, viewport);
         DrawGrid(context);
-        foreach (var obj in objects)
-        {
-            if (obj is StageObject stage)
-            {
-                Rect bounds = BoardGeometry.GetScreenBounds(_camera, stage);
-                if (bounds.Intersects(viewport))
-                    DrawStage(context, stage, bounds);
-            }
-        }
         DrawObjects(context, objects, viewport);
         DrawSelection(context, selection);
         if (marquee is { } area)
@@ -46,18 +37,32 @@ internal sealed class BoardRenderer(Camera2D camera)
     private static readonly IBrush GridBrush =
         new SolidColorBrush(Color.Parse("#52525B"));
 
-    private void DrawObjects(DrawingContext context, IReadOnlyList<BoardObject> objects, Rect viewport)
+    internal static IEnumerable<BoardObject> ObjectPaintOrder(IReadOnlyList<BoardObject> objects)
     {
         foreach (var obj in objects)
         {
             if (obj is StageObject)
-                continue;
+                yield return obj;
+        }
 
+        foreach (var obj in objects)
+        {
+            if (obj is not StageObject)
+                yield return obj;
+        }
+    }
+
+    private void DrawObjects(DrawingContext context, IReadOnlyList<BoardObject> objects, Rect viewport)
+    {
+        foreach (var obj in ObjectPaintOrder(objects))
+        {
             Rect bounds = BoardGeometry.GetScreenBounds(_camera, obj);
             if (!bounds.Intersects(viewport))
                 continue;
 
-            if (obj is TextNoteObject note)
+            if (obj is StageObject stage)
+                DrawStage(context, stage, bounds);
+            else if (obj is TextNoteObject note)
                 _noteRenderer.Draw(context, note, bounds, _camera.Zoom * note.LayoutScale);
             else if (obj is ImageObject image)
                 context.DrawImage(image.Bitmap, bounds);

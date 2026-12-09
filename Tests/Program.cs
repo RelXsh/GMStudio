@@ -18,6 +18,7 @@ CheckMarkdownNotes();
 await CheckGroupTransforms();
 CheckWidgetClipboard();
 await CheckStages();
+await CheckLegacyBoards();
 Console.WriteLine("All BoardEditor and BoardInteraction checks passed.");
 
 static void CheckGestureAndSavedState()
@@ -441,6 +442,9 @@ static async System.Threading.Tasks.Task CheckStages()
     var originalInside = inside.Bounds;
     var originalPartial = partial.Bounds;
 
+    Require(BoardRenderer.ObjectPaintOrder(editor.Objects)
+        .SequenceEqual(new BoardObject[] { stage, inside, partial, headerCover }),
+        "A newly created Stage paints below existing widgets in their original order.");
     Require(editor.HitTest(headerCover.Bounds.Center) == headerCover, "Widgets hit before the stage regardless of list order.");
     Require(editor.HitTest(new Point(-230, 0)) == null && editor.HitTest(new Point(-270, 0)) == stage,
         "A stage interior acts like canvas while its border remains selectable.");
@@ -455,6 +459,8 @@ static async System.Threading.Tasks.Task CheckStages()
     interaction.Release(Screen(header) + delta);
     Require(stage.Position == originalStage.Position + delta && inside.Position == originalInside.Position + delta
         && partial.Bounds == originalPartial, "A header drag moves the stage and only its fully enclosed objects.");
+    Require(editor.Selection == stage && BoardRenderer.ObjectPaintOrder(editor.Objects).First() == stage,
+        "Selecting and dragging a Stage leaves it in the background layer.");
     Require(editor.Undo() && stage.Bounds == originalStage && inside.Bounds == originalInside,
         "One undo restores the stage and its contents together.");
     Require(editor.Redo() && stage.Position == originalStage.Position + delta, "Redo restores the entire stage drag.");
@@ -477,10 +483,16 @@ static async System.Threading.Tasks.Task CheckStages()
     var selected = editor.Selection;
     var marker = editor.DocumentState.Edit;
     Require(!navigation.Press(9, false) && navigation.PersistentView == previous, "An unassigned number has no effect.");
-    Require(navigation.Press(3, true) && editor.Camera.Position == stage.Bounds.Center
-        && editor.Camera.Zoom == Math.Min(752 / stage.Size.Width, 552 / stage.Size.Height), "Peek fits the stage with padding.");
+    Require(navigation.Press(3, true) && navigation.IsTransitioning && editor.Camera.Position == previous.Position,
+        "Peek starts a transition from the current view.");
+    navigation.Advance(StageNavigation.TransitionDuration / 2);
+    Require(editor.Camera.Position != previous.Position && editor.Camera.Position != stage.Bounds.Center,
+        "The camera moves continuously toward the Stage.");
     Require(navigation.Press(3, true) && navigation.PersistentView == previous,
         "A repeating press must not replace the original camera view.");
+    navigation.Advance(StageNavigation.TransitionDuration / 2);
+    Require(editor.Camera.Position == stage.Bounds.Center
+        && editor.Camera.Zoom == Math.Min(752 / stage.Size.Width, 552 / stage.Size.Height), "Peek fits the stage with padding.");
     Require(navigation.EndPeek() && navigation.PersistentView == previous && editor.Camera.Zoom == previous.Zoom,
         "Releasing Shift restores the exact original camera.");
     Require(navigation.Press(3, false) && editor.Camera.Position == previous.Position,
@@ -490,14 +502,41 @@ static async System.Threading.Tasks.Task CheckStages()
         "Releasing the number also restores the original camera.");
     Require(navigation.Press(3, false) && editor.Selection == selected && editor.DocumentState.Edit == marker,
         "Permanent navigation preserves selection and adds no undo entry.");
+    navigation.Advance(StageNavigation.TransitionDuration);
     Require(editor.Camera.Position == stage.Bounds.Center, "Permanent navigation centers the stage.");
     navigation.Release(3);
+    editor.Camera.RestoreView(previous.Position, previous.Zoom);
+    Require(navigation.Press(3, true) && navigation.Reset() && navigation.PersistentView == previous,
+        "Losing activation resets held keys and restores the exact pre-Peek camera.");
+    var fitCamera = new Camera2D { ViewportSize = new Size(800, 600) };
+    Require(fitCamera.GetFitView(new Rect(0, 0, 12_000, 10_000), 24).Zoom == Camera2D.MinimumZoom,
+        "Fitting a very large region clamps to the supported minimum.");
+    Require(fitCamera.GetFitView(new Rect(0, 0, 12, 12), 24).Zoom == Camera2D.MaximumZoom,
+        "Fitting a very small region clamps to the supported maximum.");
 
     var second = new StageObject();
     editor.AddObject(second, new Point(900, 0));
+    Require(BoardRenderer.ObjectPaintOrder(editor.Objects).Take(2).SequenceEqual(new BoardObject[] { stage, second }),
+        "Overlapping layers preserve the relative order of Stages.");
     editor.EditStage(second, new StageStyle("Road", 0xFFFFFFFF, 3));
     Require(second.Style.Hotkey == null && !editor.IsStageHotkeyAvailable(3, second),
         "Assignments are unique across all stages.");
+    Rect allBounds = editor.Objects.Select(obj => obj.Bounds).Aggregate((left, right) => left.Union(right));
+    var expectedFit = editor.Camera.GetFitView(allBounds, 24);
+    Require(!navigation.Press(0, true) && navigation.Press(0, false) && navigation.PersistentView == expectedFit,
+        "0 fits all Stages and widgets, including those without a Stage.");
+    navigation.Advance(StageNavigation.TransitionDuration);
+    Require((editor.Camera.Position, editor.Camera.Zoom) == expectedFit && editor.Selection == second,
+        "Board fit ends at its exact target and leaves selection unchanged.");
+    navigation.Release(0);
+    Require(navigation.JumpTo(second), "An unassigned Stage is navigable from the sidebar.");
+    navigation.Advance(StageNavigation.TransitionDuration / 2);
+    navigation.InterruptTransition();
+    var interrupted = navigation.PersistentView;
+    navigation.Advance(StageNavigation.TransitionDuration);
+    Require(navigation.PersistentView == interrupted && !navigation.IsTransitioning,
+        "Manual input can interrupt a jump without snapping to its destination.");
+    Require(!new StageNavigation(new BoardEditor()).FitBoard(), "Fit leaves an empty board alone.");
     editor.SelectAt(new Point(-70, -155));
     editor.DuplicateSelection();
     Require(editor.Selection is StageObject duplicate && duplicate.Style.Title == stage.Style.Title
@@ -510,6 +549,40 @@ static async System.Threading.Tasks.Task CheckStages()
         editor.ReplaceDocument(await BoardDocument.ReadAsync(path));
         Require(editor.FindStage(3) is { } restored && restored.Id == stage.Id && restored.Style == stage.Style,
             "Stage IDs, titles, colors, and navigation numbers survive reopening.");
+    }
+    finally
+    {
+        File.Delete(path);
+    }
+}
+
+static async System.Threading.Tasks.Task CheckLegacyBoards()
+{
+    const string legacy = """
+        {"version":1,"camera":{"x":14,"y":-6,"zoom":1.1},"objects":[
+          {"id":"ab8eb299-1d9a-471d-8a87-af99cbc905b9","type":"rectangle","x":10,"y":20,"width":200,"height":150},
+          {"id":"e50f904a-85ac-4a14-88e2-512600a8737b","type":"textNote","x":50,"y":60,"width":240,"height":160,"text":"# Legacy note"}
+        ]}
+        """;
+    const string scaledLegacy = """
+        {"version":2,"camera":{"x":-4,"y":8,"zoom":0.8},"objects":[
+          {"id":"2d63ecf2-4c3a-42dc-b654-58a9ba93f458","type":"diceTray","x":0,"y":10,"width":170,"height":73,"layoutScale":0.5}
+        ]}
+        """;
+    string path = Path.Combine(Path.GetTempPath(), $"gmstudio-legacy-{Guid.NewGuid():N}.gmboard");
+    try
+    {
+        var editor = new BoardEditor();
+        await File.WriteAllTextAsync(path, legacy);
+        editor.ReplaceDocument(await BoardDocument.ReadAsync(path));
+        Require(editor.Objects[0] is RectangleObject && editor.Objects[1] is TextNoteObject { Text: "# Legacy note" }
+            && editor.Objects.All(obj => obj.LayoutScale == 1) && editor.Camera.Position == new Point(14, -6)
+            && editor.Camera.Zoom == 1.1, "Version 1 boards load without Stage or scale fields.");
+        await File.WriteAllTextAsync(path, scaledLegacy);
+        editor.ReplaceDocument(await BoardDocument.ReadAsync(path));
+        Require(editor.Objects[0] is DiceTrayObject { LayoutScale: 0.5 }
+            && editor.Objects[0].Size == new Size(170, 73) && editor.Camera.Zoom == 0.8,
+            "Version 2 boards keep their widget scales without Stage fields.");
     }
     finally
     {

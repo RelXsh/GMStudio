@@ -38,6 +38,8 @@ public partial class MainWindow : Window
         {
             UpdateTitle();
             PositionNoteEditor();
+            if (StagePanel.IsVisible)
+                RefreshStageList();
         };
         Board.SizeChanged += (_, _) => PositionNoteEditor();
         Board.BoardPressStarting += () => FinishNoteEdit(apply: true);
@@ -81,6 +83,7 @@ public partial class MainWindow : Window
 
     private void OpenGallery()
     {
+        StagePanel.IsVisible = false;
         WidgetGallery.IsVisible = true;
         WidgetSearch.Focus();
         WidgetSearch.SelectAll();
@@ -341,6 +344,8 @@ public partial class MainWindow : Window
     private void OpenDocument(BoardDocument document, string? path)
     {
         Board.ReplaceDocument(document);
+        if (StagePanel.IsVisible)
+            RefreshStageList();
         _boardPath = path;
         _savedState = Board.DocumentState;
         UpdateTitle();
