@@ -52,6 +52,7 @@ public class BoardViewport : Control
     internal event Action<InitiativeTrackerObject>? EditInitiativeRequested;
     internal event Action<EnemyStatBlockObject>? EditEnemyRequested;
     internal event Action<StageObject>? EditStageRequested;
+    internal event Action<ImageObject>? CropImageRequested;
     internal event Action<string>? ClipboardFailed;
     internal bool IsInteracting => _interaction.Mode != InteractionMode.Idle;
     internal IEnumerable<StageObject> Stages => _editor.Objects.OfType<StageObject>();
@@ -99,6 +100,7 @@ public class BoardViewport : Control
         _interaction.EditInitiativeRequested += tracker => EditInitiativeRequested?.Invoke(tracker);
         _interaction.EditEnemyRequested += enemy => EditEnemyRequested?.Invoke(enemy);
         _interaction.EditStageRequested += stage => EditStageRequested?.Invoke(stage);
+        _interaction.CropImageRequested += image => CropImageRequested?.Invoke(image);
         ClipToBounds = true;
         Focusable = true;
         _editor.SelectionChanged += (_, _) =>
@@ -306,6 +308,12 @@ public class BoardViewport : Control
 
     internal void AddImage(byte[] data) => AddObject(new ImageObject(data));
 
+    internal void CropImage(ImageObject image, ImageCrop crop)
+    {
+        if (!IsInteracting)
+            _editor.CropImage(image, crop);
+    }
+
     internal void AddInitiativeTracker(InitiativeState state) =>
         AddObject(new InitiativeTrackerObject { State = state });
 
@@ -396,6 +404,12 @@ public class BoardViewport : Control
         {
             e.Handled = true;
             EditStageRequested?.Invoke(stage);
+        }
+        else if (e.Key == Key.F2 && e.KeyModifiers == KeyModifiers.None
+                 && SelectedObject is ImageObject { IsLocked: false } selectedImage)
+        {
+            e.Handled = true;
+            CropImageRequested?.Invoke(selectedImage);
         }
         else if (e.Key == Key.Delete && e.KeyModifiers == KeyModifiers.None)
             e.Handled = DeleteSelection();

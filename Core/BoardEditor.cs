@@ -247,6 +247,20 @@ internal sealed class BoardEditor
         RecordEdit(new BoardEdit(() => image.IsLocked = before, () => image.IsLocked = !before));
     }
 
+    internal void CropImage(ImageObject image, ImageCrop crop)
+    {
+        var before = image.VisiblePixels;
+        if (!_scene.Objects.Contains(image) || image.IsLocked || !crop.Fits(image.Bitmap.PixelSize) || crop == before)
+            return;
+
+        ImageCrop? beforeCrop = image.Crop;
+        Size beforeSize = image.Size;
+        double scale = Math.Min(beforeSize.Width / before.Width, beforeSize.Height / before.Height);
+        var afterSize = new Size(crop.Width * scale, crop.Height * scale);
+        image.SetCrop(crop, afterSize);
+        RecordEdit(new BoardEdit(() => image.SetCrop(beforeCrop, beforeSize), () => image.SetCrop(crop, afterSize)));
+    }
+
     internal int BringToFront(BoardObject obj)
     {
         int previousIndex = _scene.Objects.IndexOf(obj);

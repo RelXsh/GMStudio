@@ -32,6 +32,7 @@ internal sealed class BoardInteraction(BoardEditor editor)
     internal event Action<InitiativeTrackerObject>? EditInitiativeRequested;
     internal event Action<EnemyStatBlockObject>? EditEnemyRequested;
     internal event Action<StageObject>? EditStageRequested;
+    internal event Action<ImageObject>? CropImageRequested;
 
     internal ResizeHandle GetResizeCursor(Point point) => Mode switch
     {
@@ -115,6 +116,9 @@ internal sealed class BoardInteraction(BoardEditor editor)
     private WidgetHitZone? HitTestWidget(BoardObject obj, Point point, int clickCount)
     {
         Rect bounds = BoardGeometry.GetScreenBounds(Camera, obj);
+        if (obj is ImageObject { IsLocked: false } image && clickCount == 2)
+            return new WidgetHitZone(bounds, () => CropImageRequested?.Invoke(image), BringToFront: false);
+
         if (obj is StageObject stage && clickCount == 2)
         {
             Rect header = BoardGeometry.GetScreenBounds(Camera, stage.HeaderBounds);

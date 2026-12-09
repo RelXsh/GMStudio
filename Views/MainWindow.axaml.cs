@@ -47,6 +47,13 @@ public partial class MainWindow : Window
         Board.EditInitiativeRequested += OnEditInitiative;
         Board.EditEnemyRequested += OnEditEnemy;
         Board.EditStageRequested += async stage => await EditStageAsync(stage);
+        Board.CropImageRequested += async image =>
+        {
+            var cropEditor = new ImageCropEditor(image);
+            if (await cropEditor.ShowDialog<bool>(this))
+                Board.CropImage(image, cropEditor.Crop);
+            Board.Focus();
+        };
         AddHandler(InputElement.KeyUpEvent, OnStageKeyUp, RoutingStrategies.Tunnel, handledEventsToo: true);
         Deactivated += (_, _) => Board.ResetStageNavigation();
         Board.ClipboardFailed += async message =>

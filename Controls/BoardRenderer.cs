@@ -65,7 +65,12 @@ internal sealed class BoardRenderer(Camera2D camera)
             else if (obj is TextNoteObject note)
                 _noteRenderer.Draw(context, note, bounds, _camera.Zoom * note.LayoutScale);
             else if (obj is ImageObject image)
-                context.DrawImage(image.Bitmap, bounds);
+            {
+                if (image.Crop is { } crop)
+                    context.DrawImage(image.Bitmap, crop.SourceBounds(image.Bitmap), bounds);
+                else
+                    context.DrawImage(image.Bitmap, bounds);
+            }
             else if (obj is InitiativeTrackerObject tracker)
                 DrawInitiativeTracker(context, tracker, bounds);
             else if (obj is DiceTrayObject tray)

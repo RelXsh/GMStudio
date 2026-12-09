@@ -19,6 +19,7 @@ await CheckGroupTransforms();
 CheckWidgetClipboard();
 await CheckStages();
 await CheckLegacyBoards();
+CheckImageCropGeometry();
 Console.WriteLine("All BoardEditor and BoardInteraction checks passed.");
 
 static void CheckGestureAndSavedState()
@@ -588,6 +589,20 @@ static async System.Threading.Tasks.Task CheckLegacyBoards()
     {
         File.Delete(path);
     }
+}
+
+static void CheckImageCropGeometry()
+{
+    var pixels = new PixelSize(300, 150);
+    var shown = new Rect(40, 100, 600, 300);
+    var crop = ImageCrop.FromDrag(new Point(640, 380), new Point(340, 140), shown, pixels);
+    Require(crop == new ImageCrop(150, 20, 150, 120), "A reverse drag maps the preview to source pixels.");
+    Require(crop.MapTo(shown, pixels) == new Rect(340, 140, 300, 240),
+        "The crop overlay maps back to the same part of the preview.");
+    Require(ImageCrop.FromDrag(new Point(40, 100), new Point(800, 500), shown, pixels) == ImageCrop.Full(pixels),
+        "Dragging outside the preview clamps the crop to the image.");
+    Require(crop.Fits(pixels) && !new ImageCrop(260, 20, 50, 50).Fits(pixels)
+        && !new ImageCrop(0, 0, 0, 2).Fits(pixels), "Invalid crop dimensions are rejected.");
 }
 
 static void Require(bool condition, string message)
