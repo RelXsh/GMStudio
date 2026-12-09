@@ -46,18 +46,6 @@
                                         <Setter Property="Padding" Value="12,10" />
                                     </Style>
                                 </StackPanel.Styles>
-                                <Button Classes="widget-entry" Content="Rectangle" Tag="rectangle shape box"
-                                        Click="OnAddRectangle" />
-                                <Button Classes="widget-entry" Content="Text note" Tag="text note writing"
-                                        Click="OnAddNote" ToolTip.Tip="Edit a note with F2 or double-click" />
-                                <Button Classes="widget-entry" Content="Image or map" Tag="image map art picture png jpeg"
-                                        Click="OnAddImage" ToolTip.Tip="Select an image and press L to lock or unlock it" />
-                                <Button Classes="widget-entry" Content="Initiative tracker" Tag="initiative tracker combat turn roster"
-                                        Click="OnAddInitiativeTracker" />
-                                <Button Classes="widget-entry" Content="Dice tray" Tag="dice tray roll d4 d6 d8 d10 d12 d20 d100"
-                                        Click="OnAddDiceTray" />
-                                <Button Classes="widget-entry" Content="Enemy stat block" Tag="enemy stat block monster portrait properties"
-                                        Click="OnAddEnemy" />
                             </StackPanel>
                             <TextBlock x:Name="NoWidgetsFound" Text="No matching widgets." IsVisible="False" />
                         </StackPanel>

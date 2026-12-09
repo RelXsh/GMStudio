@@ -44,6 +44,7 @@ public partial class MainWindow : Window
         Board.EditNoteRequested += OnEditNote;
         Board.EditInitiativeRequested += OnEditInitiative;
         Board.EditEnemyRequested += OnEditEnemy;
+        PopulateWidgetGallery();
         WidgetSearch.TextChanged += (_, _) => FilterWidgets();
         WidgetGallery.AddHandler(InputElement.KeyDownEvent, OnGalleryKeyDown, RoutingStrategies.Tunnel);
         UpdateTitle();
@@ -90,8 +91,8 @@ public partial class MainWindow : Window
         bool anyMatch = false;
         foreach (var button in WidgetEntries.Children.OfType<Button>())
         {
-            var keywords = (string)button.Tag!;
-            button.IsVisible = terms.All(term => keywords.Contains(term, StringComparison.OrdinalIgnoreCase));
+            var registration = (WidgetRegistration)button.Tag!;
+            button.IsVisible = terms.All(registration.Matches);
             anyMatch |= button.IsVisible;
         }
 
@@ -116,15 +117,8 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnAddRectangle(object? sender, RoutedEventArgs e) => Board.AddRectangle();
-
-    private void OnAddDiceTray(object? sender, RoutedEventArgs e) => Board.AddDiceTray();
-
-    private async void OnAddEnemy(object? sender, RoutedEventArgs e)
+    private async Task AddEnemyAsync()
     {
-        if (Board.IsInteracting)
-            return;
-
         var editor = new EnemyStatBlockEditor(new EnemyStats(string.Empty, null, []), creating: true);
         var state = await editor.ShowDialog<EnemyStats?>(this);
         if (state != null)
@@ -141,11 +135,8 @@ public partial class MainWindow : Window
         Board.Focus();
     }
 
-    private async void OnAddInitiativeTracker(object? sender, RoutedEventArgs e)
+    private async Task AddInitiativeTrackerAsync()
     {
-        if (Board.IsInteracting)
-            return;
-
         var editor = new InitiativeEditor(new InitiativeState([], null), creating: true);
         var state = await editor.ShowDialog<InitiativeState?>(this);
         if (state != null)
@@ -162,7 +153,7 @@ public partial class MainWindow : Window
         Board.Focus();
     }
 
-    private async void OnAddImage(object? sender, RoutedEventArgs e) => await RunFileActionAsync(async () =>
+    private Task AddImageAsync() => RunFileActionAsync(async () =>
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
@@ -177,14 +168,7 @@ public partial class MainWindow : Window
         Board.AddImage(await BoardImage.ReadAsync(stream));
     });
 
-    private void OnAddNote(object? sender, RoutedEventArgs e)
-    {
-        if (Board.IsInteracting)
-            return;
-
-        FinishNoteEdit(apply: true);
-        OpenNoteEditor(Board.CreateNoteDraft(), isNew: true);
-    }
+    private void AddNote() => OpenNoteEditor(Board.CreateNoteDraft(), isNew: true);
 
     private void OnEditNote(TextNoteObject note) => OpenNoteEditor(note, isNew: false);
 
