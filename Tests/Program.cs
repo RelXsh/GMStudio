@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Linq;
 using Avalonia;
 using GMStudio.Controls;
 using GMStudio.Core;
@@ -9,6 +11,8 @@ CheckDeletionAndHistoryBranch();
 CheckWidgetEditsAndDocumentReplacement();
 CheckWidgetHitZones();
 CheckResizeCaptureLoss();
+await CheckDiceTray();
+CheckEnemyStatBlock();
 Console.WriteLine("All BoardEditor and BoardInteraction checks passed.");
 
 static void CheckGestureAndSavedState()
@@ -147,6 +151,88 @@ static void CheckResizeCaptureLoss()
         "Resize keeps the opposite anchor fixed.");
     Require(editor.Undo() && rectangle.Bounds == start, "Capture loss commits the resize once.");
     Require(editor.Undo() && editor.Objects.Count == 0, "The next undo is object creation.");
+}
+
+static async System.Threading.Tasks.Task CheckDiceTray()
+{
+    var editor = new BoardEditor();
+    editor.Camera.ViewportSize = new Size(800, 600);
+    var interaction = new BoardInteraction(editor);
+    var tray = new DiceTrayObject();
+    editor.AddObject(tray, new Point(0, 0));
+    var saved = editor.DocumentState;
+    Rect bounds = BoardGeometry.GetScreenBounds(editor.Camera, tray);
+
+    void Click(Rect button)
+    {
+        interaction.Press(button.Center, middleButton: false, clickCount: 1);
+        Require(interaction.Mode == InteractionMode.WidgetPress, "Dice buttons must not begin dragging.");
+        interaction.Release(button.Center)?.Invoke();
+    }
+
+    int[] dice = DiceTrayObject.Dice.ToArray();
+    for (int index = 0; index < dice.Length; index++)
+    {
+        Click(DiceTrayLayout.DieBounds(bounds, 1, index));
+        Require(tray.SelectedDie == dice[index], "Each dice button sets the roll type.");
+        for (int count = 1; count <= 4; count++)
+        {
+            Click(DiceTrayLayout.RollBounds(bounds, 1, count));
+            int sides = dice[index];
+            Require(tray.LastRoll is { } roll && roll.Sides == sides && roll.Values.Length == count
+                && roll.Values.All(value => value >= 1 && value <= sides), "Rolls match the chosen quantity and die.");
+        }
+    }
+
+    var priorRoll = tray.LastRoll;
+    interaction.Press(DiceTrayLayout.RollBounds(bounds, 1, 4).Center, middleButton: false, clickCount: 1);
+    interaction.Release(DiceTrayLayout.RollBounds(bounds, 1, 3).Center)?.Invoke();
+    Require(tray.LastRoll == priorRoll && editor.DocumentState == saved
+        && BoardGeometry.GetScreenBounds(editor.Camera, tray) == bounds,
+        "Cancelled rolls preserve the result, and rolls do not edit the board or drag the tray.");
+
+    string path = Path.Combine(Path.GetTempPath(), $"gmstudio-dice-{Guid.NewGuid():N}.gmboard");
+    try
+    {
+        await editor.CaptureDocument().WriteAsync(path);
+        editor.ReplaceDocument(await BoardDocument.ReadAsync(path));
+        Require(editor.Objects[0] is DiceTrayObject restored && restored.Id == tray.Id && restored.Bounds == tray.Bounds
+            && restored.LastRoll == null && restored.SelectedDie == 20,
+            "The dice tray survives a file round-trip and begins a fresh roll session.");
+    }
+    finally
+    {
+        File.Delete(path);
+    }
+}
+
+static void CheckEnemyStatBlock()
+{
+    var editor = new BoardEditor();
+    editor.Camera.ViewportSize = new Size(800, 600);
+    var interaction = new BoardInteraction(editor);
+    var hp = new EnemyProperty("HP", "8/12");
+    var trait = new EnemyProperty("Trait", "Bloodied");
+    var enemy = new EnemyStatBlockObject { State = new EnemyStats("Goblin", null, [hp, trait]) };
+    editor.AddObject(enemy, new Point(0, 0));
+    Rect bounds = enemy.Bounds;
+    EnemyStatBlockObject? requested = null;
+    interaction.EditEnemyRequested += target => requested = target;
+    var button = EnemyStatBlockLayout.EditBounds(BoardGeometry.GetScreenBounds(editor.Camera, enemy), 1).Center;
+    interaction.Press(button, middleButton: false, clickCount: 1);
+    Require(interaction.Mode == InteractionMode.WidgetPress && requested == null, "Edit does not begin a drag.");
+    interaction.Release(button)?.Invoke();
+    Require(requested == enemy && enemy.Bounds == bounds, "Edit targets the clicked stat block.");
+
+    editor.EditEnemy(enemy, new EnemyStats("Goblin scout", null, [trait, hp with { Value = "3 HP left" }]));
+    Require(enemy.State.Name == "Goblin scout" && enemy.State.Properties[0] == trait,
+        "Editing preserves properties in the new order.");
+    Require(editor.Undo() && enemy.State.Name == "Goblin" && enemy.State.Properties[0] == hp,
+        "One undo restores the name and original properties.");
+    Require(editor.Redo() && enemy.State.Properties[1].Value == "3 HP left", "Redo restores free-form property values.");
+    editor.ReplaceDocument(editor.CaptureDocument());
+    Require(editor.Objects[0] is EnemyStatBlockObject restored && restored.Id == enemy.Id
+        && restored.State.Properties.SequenceEqual(enemy.State.Properties), "Stat blocks round-trip in board order.");
 }
 
 static void Require(bool condition, string message)

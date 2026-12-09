@@ -101,6 +101,20 @@ internal sealed class BoardEditor
         RecordEdit(new BoardEdit(() => note.Text = before, () => note.Text = text));
     }
 
+    internal void EditEnemy(EnemyStatBlockObject enemy, EnemyStats state)
+    {
+        if (!_scene.Objects.Contains(enemy))
+            return;
+
+        var before = enemy.State;
+        if (before.Name == state.Name && before.Portrait == state.Portrait
+            && before.Properties.SequenceEqual(state.Properties))
+            return;
+
+        enemy.State = state;
+        RecordEdit(new BoardEdit(() => enemy.State = before, () => enemy.State = state));
+    }
+
     internal void ToggleImageLock(ImageObject image)
     {
         if (!_scene.Objects.Contains(image))

@@ -42,10 +42,34 @@ public partial class MainWindow : Window
         Board.BoardPressStarting += () => FinishNoteEdit(apply: true);
         Board.EditNoteRequested += OnEditNote;
         Board.EditInitiativeRequested += OnEditInitiative;
+        Board.EditEnemyRequested += OnEditEnemy;
         UpdateTitle();
     }
 
     private void OnAddRectangle(object? sender, RoutedEventArgs e) => Board.AddRectangle();
+
+    private void OnAddDiceTray(object? sender, RoutedEventArgs e) => Board.AddDiceTray();
+
+    private async void OnAddEnemy(object? sender, RoutedEventArgs e)
+    {
+        if (Board.IsInteracting)
+            return;
+
+        var editor = new EnemyStatBlockEditor(new EnemyStats(string.Empty, null, []), creating: true);
+        var state = await editor.ShowDialog<EnemyStats?>(this);
+        if (state != null)
+            Board.AddEnemy(state);
+        Board.Focus();
+    }
+
+    private async void OnEditEnemy(EnemyStatBlockObject enemy)
+    {
+        var editor = new EnemyStatBlockEditor(enemy.State, creating: false);
+        var state = await editor.ShowDialog<EnemyStats?>(this);
+        if (state != null)
+            Board.EditEnemy(enemy, state);
+        Board.Focus();
+    }
 
     private async void OnAddInitiativeTracker(object? sender, RoutedEventArgs e)
     {
@@ -80,7 +104,7 @@ public partial class MainWindow : Window
             return;
 
         await using var stream = await files[0].OpenReadAsync();
-        Board.AddImage(await ImageObject.ReadAsync(stream));
+        Board.AddImage(await BoardImage.ReadAsync(stream));
     });
 
     private void OnAddNote(object? sender, RoutedEventArgs e)

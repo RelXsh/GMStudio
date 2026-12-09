@@ -32,6 +32,7 @@ public class BoardViewport : Control
     internal event Action<TextNoteObject>? EditNoteRequested;
     internal event Action? BoardPressStarting;
     internal event Action<InitiativeTrackerObject>? EditInitiativeRequested;
+    internal event Action<EnemyStatBlockObject>? EditEnemyRequested;
     internal bool IsInteracting => _interaction.Mode != InteractionMode.Idle;
     internal (object? Edit, Point Position, double Zoom) DocumentState => _editor.DocumentState;
 
@@ -53,6 +54,7 @@ public class BoardViewport : Control
         _interaction = new BoardInteraction(_editor);
         _interaction.EditNoteRequested += note => EditNoteRequested?.Invoke(note);
         _interaction.EditInitiativeRequested += tracker => EditInitiativeRequested?.Invoke(tracker);
+        _interaction.EditEnemyRequested += enemy => EditEnemyRequested?.Invoke(enemy);
         ClipToBounds = true;
         Focusable = true;
         _editor.SelectionChanged += (_, _) =>
@@ -171,6 +173,16 @@ public class BoardViewport : Control
     }
 
     public void AddRectangle() => AddObject(new RectangleObject());
+
+    internal void AddDiceTray() => AddObject(new DiceTrayObject());
+
+    internal void AddEnemy(EnemyStats state) => AddObject(new EnemyStatBlockObject { State = state });
+
+    internal void EditEnemy(EnemyStatBlockObject enemy, EnemyStats state)
+    {
+        if (!IsInteracting)
+            _editor.EditEnemy(enemy, state);
+    }
 
     internal void AddImage(byte[] data) => AddObject(new ImageObject(data));
 

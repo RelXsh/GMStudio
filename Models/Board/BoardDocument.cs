@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Avalonia;
@@ -33,6 +34,11 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
                     image.Size.Width, image.Size.Height, ImageData: image.Data, IsLocked: image.IsLocked),
                 InitiativeTrackerObject tracker => new BoardItem(tracker.Id, "initiativeTracker", tracker.Position.X,
                     tracker.Position.Y, tracker.Size.Width, tracker.Size.Height, Tracker: tracker.State),
+                DiceTrayObject tray => new BoardItem(tray.Id, "diceTray", tray.Position.X, tray.Position.Y,
+                    tray.Size.Width, tray.Size.Height),
+                EnemyStatBlockObject enemy => new BoardItem(enemy.Id, "enemyStatBlock", enemy.Position.X,
+                    enemy.Position.Y, enemy.Size.Width, enemy.Size.Height,
+                    Enemy: new SavedEnemy(enemy.State.Name, enemy.State.Portrait?.Data, enemy.State.Properties)),
                 _ => throw new InvalidDataException("The board contains an unsupported object type.")
             }).ToArray());
 
@@ -48,6 +54,8 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
                 "textNote" => new TextNoteObject { Id = item.Id, Text = item.Text! },
                 "image" => new ImageObject(item.ImageData!) { Id = item.Id, IsLocked = item.IsLocked },
                 "initiativeTracker" => new InitiativeTrackerObject { Id = item.Id, State = item.Tracker! },
+                "diceTray" => new DiceTrayObject { Id = item.Id },
+                "enemyStatBlock" => new EnemyStatBlockObject { Id = item.Id, State = item.Enemy!.CreateState() },
                 _ => throw new InvalidDataException($"Unsupported board object type ({item.Type}).")
             };
             obj.Position = new Point(item.X, item.Y);
@@ -111,12 +119,18 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
 
             if (item.Type == "textNote" && item.Text == null)
                 throw new InvalidDataException("A text note is missing its text.");
-            if (item.Type == "image" && (item.ImageData == null || item.ImageData.Length is <= 0 or > ImageObject.MaximumBytes))
+            if (item.Type == "image" && (item.ImageData == null || item.ImageData.Length is <= 0 or > BoardImage.MaximumBytes))
                 throw new InvalidDataException("An embedded image is missing or exceeds 20 MiB.");
             if (item.Type == "initiativeTracker" && (item.Tracker?.IsValid() != true
                 || item.Width < InitiativeTrackerObject.MinimumWidth || item.Height < InitiativeTrackerObject.MinimumHeight))
                 throw new InvalidDataException("An initiative tracker contains invalid combatant data.");
-            if (item.Type is not ("rectangle" or "textNote" or "image" or "initiativeTracker"))
+            if (item.Type == "diceTray"
+                && (item.Width < DiceTrayObject.MinimumWidth || item.Height < DiceTrayObject.MinimumHeight))
+                throw new InvalidDataException("A dice tray has invalid dimensions.");
+            if (item.Type == "enemyStatBlock" && (item.Enemy?.IsValid() != true
+                || item.Width < EnemyStatBlockObject.MinimumWidth || item.Height < EnemyStatBlockObject.MinimumHeight))
+                throw new InvalidDataException("An enemy stat block contains invalid data.");
+            if (item.Type is not ("rectangle" or "textNote" or "image" or "initiativeTracker" or "diceTray" or "enemyStatBlock"))
                 throw new InvalidDataException($"Unsupported board object type ({item.Type}).");
         }
     }
@@ -127,4 +141,15 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
 
 internal sealed record BoardCamera(double X, double Y, double Zoom);
 internal sealed record BoardItem(Guid Id, string Type, double X, double Y, double Width, double Height,
-    string? Text = null, byte[]? ImageData = null, bool IsLocked = false, InitiativeState? Tracker = null);
+    string? Text = null, byte[]? ImageData = null, bool IsLocked = false, InitiativeState? Tracker = null,
+    SavedEnemy? Enemy = null);
+
+internal sealed record SavedEnemy(string Name, byte[]? Portrait, EnemyProperty[] Properties)
+{
+    internal bool IsValid() => !string.IsNullOrWhiteSpace(Name)
+        && (Portrait == null || Portrait.Length is > 0 and <= BoardImage.MaximumBytes)
+        && Properties != null && Properties.All(property => property != null
+            && !string.IsNullOrWhiteSpace(property.Name) && property.Value != null);
+
+    internal EnemyStats CreateState() => new(Name, Portrait == null ? null : new BoardImage(Portrait), Properties);
+}

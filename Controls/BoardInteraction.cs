@@ -8,7 +8,7 @@ namespace GMStudio.Controls;
 
 internal sealed class BoardInteraction(BoardEditor editor)
 {
-    private sealed record WidgetHitZone(Rect Bounds, Action Activate);
+    private sealed record WidgetHitZone(Rect Bounds, Action Activate, bool BringToFront = true);
 
     private const double MinimumObjectSize = 24;
     private Point _lastPointer;
@@ -24,6 +24,7 @@ internal sealed class BoardInteraction(BoardEditor editor)
 
     internal event Action<TextNoteObject>? EditNoteRequested;
     internal event Action<InitiativeTrackerObject>? EditInitiativeRequested;
+    internal event Action<EnemyStatBlockObject>? EditEnemyRequested;
 
     internal ResizeHandle GetResizeCursor(Point point) => Mode switch
     {
@@ -71,6 +72,38 @@ internal sealed class BoardInteraction(BoardEditor editor)
     private WidgetHitZone? HitTestWidget(BoardObject obj, Point point, int clickCount)
     {
         Rect bounds = BoardGeometry.GetScreenBounds(Camera, obj);
+        if (obj is EnemyStatBlockObject enemy)
+        {
+            Rect edit = EnemyStatBlockLayout.EditBounds(bounds, Camera.Zoom);
+            if (edit.Contains(point) || clickCount == 2)
+                return new WidgetHitZone(edit.Contains(point) ? edit : bounds, () => EditEnemyRequested?.Invoke(enemy));
+        }
+
+        if (obj is DiceTrayObject tray)
+        {
+            double scale = Camera.Zoom;
+            var dice = DiceTrayObject.Dice;
+            for (int index = 0; index < dice.Length; index++)
+            {
+                Rect button = DiceTrayLayout.DieBounds(bounds, scale, index);
+                if (button.Contains(point))
+                {
+                    int sides = dice[index];
+                    return new WidgetHitZone(button, () => tray.SelectedDie = sides, BringToFront: false);
+                }
+            }
+
+            for (int count = 1; count <= DiceTrayLayout.MaximumRollCount; count++)
+            {
+                Rect button = DiceTrayLayout.RollBounds(bounds, scale, count);
+                if (button.Contains(point))
+                {
+                    int quantity = count;
+                    return new WidgetHitZone(button, () => tray.Roll(quantity), BringToFront: false);
+                }
+            }
+        }
+
         if (obj is InitiativeTrackerObject tracker)
         {
             foreach (var action in InitiativeTrackerLayout.Actions)
@@ -143,8 +176,11 @@ internal sealed class BoardInteraction(BoardEditor editor)
 
         return () =>
         {
-            int oldIndex = editor.BringToFront(selected);
-            editor.CommitBoundsEdit(selected, selected.Bounds, oldIndex);
+            if (zone.BringToFront)
+            {
+                int oldIndex = editor.BringToFront(selected);
+                editor.CommitBoundsEdit(selected, selected.Bounds, oldIndex);
+            }
             zone.Activate();
         };
     }
@@ -193,10 +229,13 @@ internal sealed class BoardInteraction(BoardEditor editor)
         double right = _editStartBounds.Right;
         double top = _editStartBounds.Top;
         double bottom = _editStartBounds.Bottom;
-        double minimumWidth = SelectedObject is InitiativeTrackerObject
-            ? InitiativeTrackerObject.MinimumWidth : MinimumObjectSize;
-        double minimumHeight = SelectedObject is InitiativeTrackerObject
-            ? InitiativeTrackerObject.MinimumHeight : MinimumObjectSize;
+        var (minimumWidth, minimumHeight) = SelectedObject switch
+        {
+            InitiativeTrackerObject => (InitiativeTrackerObject.MinimumWidth, InitiativeTrackerObject.MinimumHeight),
+            DiceTrayObject => (DiceTrayObject.MinimumWidth, DiceTrayObject.MinimumHeight),
+            EnemyStatBlockObject => (EnemyStatBlockObject.MinimumWidth, EnemyStatBlockObject.MinimumHeight),
+            _ => (MinimumObjectSize, MinimumObjectSize)
+        };
 
         if (_resizeHandle is ResizeHandle.TopLeft or ResizeHandle.Left or ResizeHandle.BottomLeft)
             left = Math.Min(left + delta.X, right - minimumWidth);

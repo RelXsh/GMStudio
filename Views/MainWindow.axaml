@@ -27,6 +27,8 @@
             <Button Content="Add image" Click="OnAddImage" ToolTip.Tip="Select an image and press L to lock or unlock it" />
             <Button Content="Add note" Click="OnAddNote" ToolTip.Tip="Edit a note with F2 or double-click" />
             <Button Content="Add initiative tracker" Click="OnAddInitiativeTracker" />
+            <Button Content="Add dice tray" Click="OnAddDiceTray" />
+            <Button Content="Add enemy" Click="OnAddEnemy" />
             <Button Content="Delete" Click="OnDeleteSelection"
                     IsEnabled="{Binding #Board.HasSelection}" ToolTip.Tip="Delete selected object (Del)" />
         </WrapPanel>
