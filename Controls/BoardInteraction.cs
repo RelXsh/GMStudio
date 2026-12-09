@@ -7,9 +7,10 @@ using GMStudio.Models.Board;
 
 namespace GMStudio.Controls;
 
-internal sealed class BoardInteraction(BoardEditor editor)
+internal sealed class BoardInteraction(BoardEditor editor, AudioService? audio = null)
 {
-    private sealed record WidgetHitZone(Rect Bounds, Action Activate, bool BringToFront = true);
+    private sealed record WidgetHitZone(Rect Bounds, Action Activate, bool BringToFront = true,
+        Action<Point>? Preview = null, Action<Point>? CommitSlider = null, Action? CancelSlider = null);
 
     private const double MinimumObjectSize = 24;
     private Point _lastPointer;
@@ -34,6 +35,7 @@ internal sealed class BoardInteraction(BoardEditor editor)
     internal event Action<StageObject>? EditStageRequested;
     internal event Action<ImageObject>? CropImageRequested;
     internal event Action<CounterObject, bool>? EditCounterRequested;
+    internal event Action<AudioObject>? EditAudioRequested;
 
     internal ResizeHandle GetResizeCursor(Point point) => Mode switch
     {
@@ -85,6 +87,7 @@ internal sealed class BoardInteraction(BoardEditor editor)
             {
                 _pressedWidget = hit;
                 Mode = InteractionMode.WidgetPress;
+                _pressedZone.Preview?.Invoke(point);
                 return;
             }
 
@@ -117,6 +120,31 @@ internal sealed class BoardInteraction(BoardEditor editor)
     private WidgetHitZone? HitTestWidget(BoardObject obj, Point point, int clickCount)
     {
         Rect bounds = BoardGeometry.GetScreenBounds(Camera, obj);
+        if (obj is AudioObject track)
+        {
+            foreach (var action in AudioWidgetLayout.Actions)
+            {
+                Rect area = AudioWidgetLayout.HitBounds(bounds, Camera.Zoom * track.LayoutScale, action);
+                if (!area.Contains(point))
+                    continue;
+
+                double Fraction(Point position) => Math.Clamp((position.X - area.X) / area.Width, 0, 1);
+                if (action == AudioAction.Volume)
+                    return new WidgetHitZone(area, () => { }, false,
+                        Preview: position => audio?.Preview(track.Id, Fraction(position)),
+                        CommitSlider: position =>
+                        {
+                            editor.UpdateAudio(track, track.Settings with { Volume = Fraction(position) });
+                            audio?.Preview(track.Id, null);
+                        },
+                        CancelSlider: () => audio?.Preview(track.Id, null));
+                if (action == AudioAction.Seek)
+                    return new WidgetHitZone(area, () => { }, false,
+                        CommitSlider: position => audio?.Send(track.Id, AudioCommand.Seek, Fraction(position)));
+                return new WidgetHitZone(area, () => ActivateAudio(track, action), BringToFront: false);
+            }
+        }
+
         if (obj is CounterObject counter)
         {
             foreach (var action in CounterLayout.Actions)
@@ -188,6 +216,19 @@ internal sealed class BoardInteraction(BoardEditor editor)
         return null;
     }
 
+    private void ActivateAudio(AudioObject track, AudioAction action)
+    {
+        switch (action)
+        {
+            case AudioAction.Toggle: audio?.Send(track.Id, AudioCommand.Toggle); break;
+            case AudioAction.Stop: audio?.Send(track.Id, AudioCommand.Stop); break;
+            case AudioAction.Restart: audio?.Send(track.Id, AudioCommand.Restart); break;
+            case AudioAction.Loop: editor.UpdateAudio(track, track.Settings with { Loop = !track.Settings.Loop }); break;
+            case AudioAction.Fade: editor.UpdateAudio(track, track.Settings with { Fade = !track.Settings.Fade }); break;
+            case AudioAction.Edit: EditAudioRequested?.Invoke(track); break;
+        }
+    }
+
     private void ActivateCounter(CounterObject counter, CounterAction action)
     {
         switch (action)
@@ -226,6 +267,7 @@ internal sealed class BoardInteraction(BoardEditor editor)
 
     internal void Move(Point point)
     {
+        _pressedZone?.Preview?.Invoke(point);
         if (_groupStart is { } group)
         {
             MoveGroup(group, Camera.ScreenToWorld(point) - _editStartPointer);
@@ -306,7 +348,10 @@ internal sealed class BoardInteraction(BoardEditor editor)
         var viewport = new Rect(Camera.ViewportSize);
         if (Mode == InteractionMode.Marquee)
             editor.SelectWithin(Marquee, _marqueeAdditive);
-        EndGesture();
+        EndGesture(cancelSlider: false);
+
+        if (zone?.CommitSlider is { } commit)
+            return () => commit(point);
 
         if (zone == null || widget == null || !viewport.Contains(point) || !zone.Bounds.Contains(point)
             || editor.HitTest(Camera.ScreenToWorld(point)) != widget)
@@ -323,11 +368,13 @@ internal sealed class BoardInteraction(BoardEditor editor)
         };
     }
 
-    internal void EndGesture()
+    internal void EndGesture(bool cancelSlider = true)
     {
         var mode = Mode;
         Mode = InteractionMode.Idle;
         _resizeHandle = ResizeHandle.None;
+        if (cancelSlider)
+            _pressedZone?.CancelSlider?.Invoke();
         _pressedZone = null;
         _pressedWidget = null;
         Marquee = null;
@@ -381,6 +428,7 @@ internal sealed class BoardInteraction(BoardEditor editor)
             EnemyStatBlockObject => (EnemyStatBlockObject.MinimumWidth, EnemyStatBlockObject.MinimumHeight),
             StageObject => (StageObject.MinimumWidth, StageObject.MinimumHeight),
             CounterObject => (CounterObject.MinimumWidth, CounterObject.MinimumHeight),
+            AudioObject => (AudioObject.MinimumWidth, AudioObject.MinimumHeight),
             _ => (MinimumObjectSize, MinimumObjectSize)
         };
         minimumWidth *= SelectedObject.LayoutScale;

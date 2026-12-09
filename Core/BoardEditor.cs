@@ -271,6 +271,16 @@ internal sealed class BoardEditor
         RecordEdit(new BoardEdit(() => counter.State = before, () => counter.State = state));
     }
 
+    internal void UpdateAudio(AudioObject audio, AudioSettings settings)
+    {
+        var before = audio.Settings;
+        if (before == settings || !_scene.Objects.Contains(audio) || !settings.IsValid())
+            return;
+
+        audio.Settings = settings;
+        RecordEdit(new BoardEdit(() => audio.Settings = before, () => audio.Settings = settings));
+    }
+
     internal int BringToFront(BoardObject obj)
     {
         int previousIndex = _scene.Objects.IndexOf(obj);

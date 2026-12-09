@@ -10,7 +10,7 @@ using GMStudio.Models.Board;
 
 namespace GMStudio.Controls;
 
-internal sealed class BoardRenderer(Camera2D camera)
+internal sealed class BoardRenderer(Camera2D camera, AudioService? audio = null)
 {
     private readonly Camera2D _camera = camera;
     private readonly MarkdownNoteRenderer _noteRenderer = new();
@@ -77,6 +77,9 @@ internal sealed class BoardRenderer(Camera2D camera)
                 DrawDiceTray(context, tray, bounds);
             else if (obj is CounterObject counter)
                 CounterRenderer.Draw(context, counter, bounds, _camera.Zoom * counter.LayoutScale);
+            else if (obj is AudioObject track)
+                AudioWidgetLayout.Draw(context, track, bounds, _camera.Zoom * track.LayoutScale,
+                    audio?.Get(track.Id) ?? AudioStatus.Stopped);
             else if (obj is EnemyStatBlockObject enemy)
                 DrawEnemyStatBlock(context, enemy, bounds);
             else

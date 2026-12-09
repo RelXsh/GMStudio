@@ -21,6 +21,7 @@ await CheckStages();
 await CheckLegacyBoards();
 CheckImageCropGeometry();
 await CheckCounters();
+await CheckAudio();
 Console.WriteLine("All BoardEditor and BoardInteraction checks passed.");
 
 static void CheckGestureAndSavedState()
@@ -655,8 +656,112 @@ static async System.Threading.Tasks.Task CheckCounters()
     finally { File.Delete(path); }
 }
 
+static async System.Threading.Tasks.Task CheckAudio()
+{
+    string source = Path.GetFullPath("track.wav");
+    var settings = new AudioSettings("Waterfall", new AudioAsset(source, 10), 0.8, true, true, 2);
+    var editor = new BoardEditor();
+    var audio = new AudioObject(settings);
+    editor.AddObject(audio, new Point(0, 0));
+    editor.DuplicateSelection();
+    var duplicate = (AudioObject)editor.Selection!;
+    Require(duplicate.Id != audio.Id && duplicate.Settings == settings, "Audio duplication preserves settings and gives a new ID.");
+    var voices = new System.Collections.Generic.List<FakeAudioVoice>();
+    using var mixer = new AudioMixer(_ =>
+    {
+        var voice = new FakeAudioVoice();
+        voices.Add(voice);
+        return voice;
+    });
+    void Sync() => mixer.Sync(editor.Objects.OfType<AudioObject>().ToDictionary(track => track.Id, track => track.Settings));
+    AudioStatus State(AudioObject track) => mixer.Snapshot()[track.Id];
+    Sync();
+    Require(voices.Count == 0 && !State(audio).IsActive && !State(duplicate).IsActive, "Import and duplication do not open playback.");
+    var saved = editor.DocumentState;
+    mixer.Execute(audio.Id, AudioCommand.Play);
+    mixer.Tick(1);
+    var first = voices[0];
+    Require(State(audio).Phase == AudioPhase.FadingIn && !State(duplicate).IsActive && first.LastGain == 0.4,
+        "Playback and fade-in belong to the selected player only.");
+    mixer.Execute(audio.Id, AudioCommand.Pause);
+    mixer.Tick(0.5);
+    Require(State(audio).Phase == AudioPhase.FadingOut && first.LastGain == 0.2, "Pause begins a fade without pausing early.");
+    mixer.Execute(audio.Id, AudioCommand.Play);
+    Require(first.LastGain == 0.2, "Play reverses the fade from its current gain.");
+    mixer.Tick(0.5);
+    mixer.Master = 0.5;
+    mixer.PreviewVolume(audio.Id, 0.4);
+    Require(first.LastGain == 0.1, "Gain combines target volume, fade envelope, and master gain.");
+    mixer.Muted = true;
+    mixer.Tick(0);
+    Require(first.LastGain == 0 && State(audio).IsActive && editor.DocumentState == saved, "Mute is transient and keeps playback active.");
+    mixer.Muted = false;
+    mixer.PreviewVolume(audio.Id, null);
+    mixer.Tick(1);
+    Require(first.LastGain == 0.4, "Unmute restores the audible mix.");
+    mixer.Execute(audio.Id, AudioCommand.Pause);
+    mixer.Tick(2);
+    Require(State(audio).Phase == AudioPhase.Paused && State(audio).IsActive, "Paused tracks remain active.");
+    mixer.Execute(audio.Id, AudioCommand.Seek, 0.6);
+    Require(first.Position == 6 && State(audio).Phase == AudioPhase.Paused, "Seeking a paused track does not start it.");
+    mixer.Execute(audio.Id, AudioCommand.Restart);
+    mixer.Execute(duplicate.Id, AudioCommand.Play);
+    Require(first.Position == 0 && voices.Count == 2 && State(duplicate).IsActive, "Restart resets only its own player.");
+    editor.UpdateAudio(audio, settings with { Loop = false });
+    Sync();
+    first.Position = 9.5;
+    mixer.Tick(1);
+    Require(!first.Looping && State(audio).Phase == AudioPhase.FadingOut, "Disabling loop allows the final fade.");
+    first.Ended = true;
+    mixer.Tick(0.5);
+    Require(State(audio).Phase == AudioPhase.Finished && first.Disposed, "Natural completion releases resources.");
+    mixer.StopAll();
+    mixer.Tick(2);
+    Require(!State(duplicate).IsActive && voices[1].Disposed, "Stop all respects individual fades and releases stopped players.");
+    mixer.Execute(duplicate.Id, AudioCommand.Play);
+    editor.DeleteSelection();
+    Sync();
+    Require(voices[2].Disposed && !mixer.Snapshot().ContainsKey(duplicate.Id), "Removing a widget releases its audio immediately.");
+    Require(editor.Undo(), "Undo can restore an audio widget.");
+    Sync();
+    Require(!State(duplicate).IsActive, "Undo deletion does not restart audio.");
+    mixer.Execute(duplicate.Id, AudioCommand.Play);
+    editor.UpdateAudio(duplicate, settings with { Asset = new AudioAsset(Path.GetFullPath("replacement.flac")) });
+    Sync();
+    Require(voices[3].Disposed && !State(duplicate).IsActive, "Replacing a source disposes its old voice.");
+
+    string path = Path.Combine(Path.GetTempPath(), $"gmstudio-audio-{Guid.NewGuid():N}.gmboard");
+    try
+    {
+        await editor.CaptureDocument().WriteAsync(path);
+        editor.ReplaceDocument(await BoardDocument.ReadAsync(path));
+        Require(editor.Objects.OfType<AudioObject>().Any(track => track.Settings == settings with { Loop = false }),
+            "Audio configuration and unavailable local references survive document loading.");
+        editor.ReplaceDocument(BoardDocument.Empty);
+        Sync();
+        Require(mixer.Snapshot().Count == 0, "Replacing the board removes all players.");
+    }
+    finally { File.Delete(path); }
+}
+
 static void Require(bool condition, string message)
 {
     if (!condition)
         throw new InvalidOperationException(message);
+}
+
+file sealed class FakeAudioVoice : IAudioVoice
+{
+    public double Position { get; set; }
+    public double Duration => 10;
+    public bool Ended { get; set; }
+    public bool Looping { get; private set; }
+    public bool Loop { set => Looping = value; }
+    public double LastGain { get; private set; }
+    public double Gain { set => LastGain = value; }
+    public bool Disposed { get; private set; }
+    public void Play() => Ended = false;
+    public void Pause() { }
+    public void Seek(double seconds) => Position = seconds;
+    public void Dispose() => Disposed = true;
 }

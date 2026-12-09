@@ -39,7 +39,8 @@ public partial class MainWindow
                 Mode = CounterDisplayMode.ProgressBar }))),
         new("clock6", "Segment progress clock", "counter clock", Immediate(() => Board.AddCounter(CounterState.ProgressClock))),
         new("countdown", "Countdown tracker", "counter timer ticks", Immediate(() => Board.AddCounter(
-            CounterState.Default with { Title = "Countdown", Current = 6, ResetValue = 6, ShowMaximum = true })))
+            CounterState.Default with { Title = "Countdown", Current = 6, ResetValue = 6, ShowMaximum = true }))),
+        new("audio", "Audio player", "audio music sound effect ambience soundtrack wav mp3 flac", AddAudioAsync)
     ];
 
     private static Func<Task> Immediate(Action create) => () =>

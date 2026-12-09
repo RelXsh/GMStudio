@@ -85,8 +85,21 @@ internal sealed class StageNavigation(BoardEditor editor)
 
     private void StartTransition(Rect bounds)
     {
+        var (position, zoom) = editor.Camera.GetFitView(bounds, padding: 24);
+        StartTransition(position, zoom);
+    }
+
+    internal bool Center(Point point)
+    {
+        if (IsPeeking)
+            return false;
+        StartTransition(point, editor.Camera.Zoom);
+        return true;
+    }
+
+    private void StartTransition(Point position, double zoom)
+    {
         var camera = editor.Camera;
-        var (position, zoom) = camera.GetFitView(bounds, padding: 24);
         _transition = camera.Position == position && camera.Zoom == zoom
             ? null : new CameraTransition(camera.Position, camera.Zoom, position, zoom);
         if (!IsPeeking)

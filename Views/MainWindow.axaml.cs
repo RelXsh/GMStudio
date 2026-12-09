@@ -47,6 +47,7 @@ public partial class MainWindow : Window
         Board.EditInitiativeRequested += OnEditInitiative;
         Board.EditEnemyRequested += OnEditEnemy;
         Board.EditStageRequested += async stage => await EditStageAsync(stage);
+        InitializeAudioMixer();
         Board.EditCounterRequested += async (counter, valueOnly) =>
         {
             var dialog = new CounterEditor(counter.State, valueOnly);
@@ -98,6 +99,7 @@ public partial class MainWindow : Window
     private void OpenGallery()
     {
         StagePanel.IsVisible = false;
+        AudioPanel.IsVisible = false;
         WidgetGallery.IsVisible = true;
         WidgetSearch.Focus();
         WidgetSearch.SelectAll();

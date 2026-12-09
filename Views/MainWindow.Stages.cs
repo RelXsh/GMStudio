@@ -29,6 +29,7 @@ public partial class MainWindow
         if (StagePanel.IsVisible)
         {
             WidgetGallery.IsVisible = false;
+            AudioPanel.IsVisible = false;
             RefreshStageList();
         }
 

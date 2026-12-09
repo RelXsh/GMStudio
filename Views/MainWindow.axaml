@@ -33,7 +33,33 @@
                             Click="OnToggleGallery" ToolTip.Tip="Widget gallery (Shift+A)" />
                     <Button Content="Stages" HorizontalAlignment="Stretch" Click="OnToggleStagePanel"
                             ToolTip.Tip="Stage navigation" />
+                    <Button Content="Audio" HorizontalAlignment="Stretch" Click="OnToggleAudioPanel"
+                            ToolTip.Tip="Audio mixer" />
                 </StackPanel>
+            </Border>
+            <Border x:Name="AudioPanel" DockPanel.Dock="Right" Width="305" Padding="12" IsVisible="False"
+                    BorderBrush="#343640" BorderThickness="1,0,0,0">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,12">
+                        <TextBlock Text="Master volume" />
+                        <Slider x:Name="MasterAudioVolume" Minimum="0" Maximum="1" Value="1"
+                                SmallChange="0.02" AutomationProperties.Name="Master volume" />
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <ToggleButton x:Name="MuteAudio" Content="Mute" />
+                            <Button Content="Stop all" Click="OnStopAllAudio" />
+                        </StackPanel>
+                    </StackPanel>
+                    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Spacing="8">
+                            <TextBlock x:Name="ActiveAudioCount" Text="Active players (0)" FontWeight="SemiBold" />
+                            <StackPanel x:Name="ActiveAudioRows" Spacing="6" />
+                            <Expander x:Name="InactiveAudio" Header="Inactive players (0)"
+                                      HorizontalAlignment="Stretch" IsExpanded="False">
+                                <StackPanel x:Name="InactiveAudioRows" Spacing="6" />
+                            </Expander>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
             </Border>
             <Border x:Name="StagePanel" DockPanel.Dock="Right" Width="244" Padding="12" IsVisible="False"
                     BorderBrush="#343640" BorderThickness="1,0,0,0">

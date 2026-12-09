@@ -29,6 +29,9 @@ public class BoardViewport : Control
 
     private BoardObject? SelectedObject => _editor.Selection;
     private readonly BoardInteraction _interaction;
+    private readonly AudioService _audio = new();
+    private readonly DispatcherTimer _audioTimer = new() { Interval = TimeSpan.FromMilliseconds(90) };
+    private IReadOnlyDictionary<Guid, AudioStatus>? _lastAudioSnapshot;
     private readonly StageNavigation _stageNavigation;
     private readonly DispatcherTimer _cameraTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     private readonly Stopwatch _cameraClock = new();
@@ -54,9 +57,12 @@ public class BoardViewport : Control
     internal event Action<StageObject>? EditStageRequested;
     internal event Action<ImageObject>? CropImageRequested;
     internal event Action<CounterObject, bool>? EditCounterRequested;
+    internal event Action<AudioObject>? EditAudioRequested;
+    internal event Action? AudioUpdated;
     internal event Action<string>? ClipboardFailed;
     internal bool IsInteracting => _interaction.Mode != InteractionMode.Idle;
     internal IEnumerable<StageObject> Stages => _editor.Objects.OfType<StageObject>();
+    internal IEnumerable<AudioObject> AudioWidgets => _editor.Objects.OfType<AudioObject>();
     internal (object? Edit, Point Position, double Zoom) DocumentState
     {
         get
@@ -77,6 +83,7 @@ public class BoardViewport : Control
         ResetStageNavigation();
         InterruptCameraTransition();
         _editor.ReplaceDocument(document);
+        SyncAudio(replace: true);
         _documentGeneration++;
         SetResizeCursor(ResizeHandle.None);
         InvalidateVisual();
@@ -87,8 +94,17 @@ public class BoardViewport : Control
 
     public BoardViewport()
     {
-        _renderer = new BoardRenderer(Camera);
-        _interaction = new BoardInteraction(_editor);
+        _renderer = new BoardRenderer(Camera, _audio);
+        _interaction = new BoardInteraction(_editor, _audio);
+        _audioTimer.Tick += (_, _) =>
+        {
+            var snapshot = _audio.Snapshot;
+            if (ReferenceEquals(snapshot, _lastAudioSnapshot))
+                return;
+            _lastAudioSnapshot = snapshot;
+            InvalidateVisual();
+            AudioUpdated?.Invoke();
+        };
         _stageNavigation = new StageNavigation(_editor);
         _cameraTimer.Tick += (_, _) =>
         {
@@ -103,12 +119,14 @@ public class BoardViewport : Control
         _interaction.EditStageRequested += stage => EditStageRequested?.Invoke(stage);
         _interaction.CropImageRequested += image => CropImageRequested?.Invoke(image);
         _interaction.EditCounterRequested += (counter, valueOnly) => EditCounterRequested?.Invoke(counter, valueOnly);
+        _interaction.EditAudioRequested += track => EditAudioRequested?.Invoke(track);
         ClipToBounds = true;
         Focusable = true;
         _editor.SelectionChanged += (_, _) =>
             SetAndRaise(HasSelectionProperty, ref _hasSelection, _editor.SelectedObjects.Count > 0);
         _editor.DocumentChanged += (_, _) =>
         {
+            SyncAudio();
             InvalidateVisual();
             DocumentChanged?.Invoke(this, EventArgs.Empty);
         };
@@ -293,10 +311,44 @@ public class BoardViewport : Control
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        _audioTimer.Stop();
+        _audio.Sync(Array.Empty<AudioObject>(), replace: true);
         ResetStageNavigation();
         InterruptCameraTransition();
         base.OnDetachedFromVisualTree(e);
     }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        SyncAudio();
+    }
+
+    private void SyncAudio(bool replace = false)
+    {
+        _audio.Sync(AudioWidgets, replace);
+        if (AudioWidgets.Any() && this.IsAttachedToVisualTree())
+            _audioTimer.Start();
+        else
+            _audioTimer.Stop();
+        AudioUpdated?.Invoke();
+    }
+
+    internal void CloseAudio()
+    {
+        _audioTimer.Stop();
+        _audio.Dispose();
+    }
+
+    internal AudioStatus GetAudioStatus(Guid id) => _audio.Get(id);
+    internal void AudioTransport(AudioObject track, AudioCommand command, double fraction = 0) =>
+        _audio.Send(track.Id, command, fraction);
+    internal void PreviewAudioVolume(AudioObject track, double? volume) => _audio.Preview(track.Id, volume);
+    internal void SetMasterAudio(double volume, bool mute) => _audio.SetMaster(volume, mute);
+    internal void StopAllAudio() => _audio.StopAll();
+    internal void AddAudio(AudioSettings settings) => AddObject(new AudioObject(settings));
+    internal void UpdateAudio(AudioObject track, AudioSettings settings) => _editor.UpdateAudio(track, settings);
+    internal bool LocateAudio(AudioObject track) => StartNavigation(() => _stageNavigation.Center(track.Bounds.Center));
 
     internal void AddDiceTray() => AddObject(new DiceTrayObject());
 
