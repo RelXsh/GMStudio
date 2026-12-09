@@ -13,6 +13,7 @@ CheckWidgetHitZones();
 CheckResizeCaptureLoss();
 await CheckDiceTray();
 CheckEnemyStatBlock();
+CheckMarkdownNotes();
 Console.WriteLine("All BoardEditor and BoardInteraction checks passed.");
 
 static void CheckGestureAndSavedState()
@@ -233,6 +234,55 @@ static void CheckEnemyStatBlock()
     editor.ReplaceDocument(editor.CaptureDocument());
     Require(editor.Objects[0] is EnemyStatBlockObject restored && restored.Id == enemy.Id
         && restored.State.Properties.SequenceEqual(enemy.State.Properties), "Stat blocks round-trip in board order.");
+}
+
+static void CheckMarkdownNotes()
+{
+    const string source = """
+        # Session prep
+
+        **Bold**, *italic*, `code`, and [a link](https://example.com).
+        Second line.
+
+        3. First item
+        4. Second item
+
+        > Quoted text
+
+        ---
+
+        ```text
+        **literal**
+        ```
+
+        ![Portrait](https://example.com/image.png)
+        """;
+    var paragraphs = NoteMarkdown.Parse(source);
+    Require(paragraphs[0].Heading == 1 && paragraphs[0].Text == "Session prep", "Headings display without Markdown delimiters.");
+    var body = paragraphs[1];
+    Require(body.Text == "Bold, italic, code, and a link.\nSecond line.", "Inline formatting preserves text and note line breaks.");
+    Require(body.Spans.Select(span => (body.Text.Substring(span.Start, span.Length), span.Style))
+        .SequenceEqual(new[]
+        {
+            ("Bold", NoteTextStyle.Bold), ("italic", NoteTextStyle.Italic),
+            ("code", NoteTextStyle.Code), ("a link", NoteTextStyle.Link)
+        }), "Inline spans carry formatting at the correct positions.");
+    Require(paragraphs[2].Text == "3. First item" && paragraphs[3].Text == "4. Second item",
+        "Ordered lists honor their starting number.");
+    Require(paragraphs[4].Quote && paragraphs[5].Rule && paragraphs[6].Code && paragraphs[6].Text == "**literal**",
+        "Quotes, rules, and fenced code are represented in the preview.");
+    Require(paragraphs[7].Text == "Portrait" && NoteMarkdown.Parse("<b>plain</b>")[0].Text == "<b>plain</b>",
+        "Images display alt text, and raw HTML remains text.");
+
+    var editor = new BoardEditor();
+    var note = new TextNoteObject { Text = "Plain text" };
+    editor.AddObject(note, new Point(0, 0));
+    editor.EditNote(note, source);
+    Require(editor.Undo() && note.Text == "Plain text" && editor.Redo() && note.Text == source,
+        "Board undo and redo preserve the Markdown source.");
+    editor.ReplaceDocument(editor.CaptureDocument());
+    Require(editor.Objects[0] is TextNoteObject restored && restored.Text == source,
+        "Board snapshots keep the original Markdown as note text.");
 }
 
 static void Require(bool condition, string message)

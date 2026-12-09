@@ -181,12 +181,12 @@ public partial class MainWindow : Window
             Text = note.Text,
             AcceptsReturn = true,
             TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-            PlaceholderText = "Note text",
+            PlaceholderText = "Write a Markdown note",
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
             CaretIndex = note.Text.Length
         };
-        Avalonia.Automation.AutomationProperties.SetName(input, "Note text");
+        Avalonia.Automation.AutomationProperties.SetName(input, "Note Markdown source");
         Avalonia.Automation.AutomationProperties.SetHelpText(input, "Ctrl+Enter applies the edit. Escape cancels it.");
         ToolTip.SetTip(input, "Ctrl+Enter to apply · Esc to cancel");
         input.AddHandler(InputElement.KeyDownEvent, OnNoteEditorKeyDown, RoutingStrategies.Tunnel);

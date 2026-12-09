@@ -13,6 +13,7 @@ namespace GMStudio.Controls;
 internal sealed class BoardRenderer(Camera2D camera)
 {
     private readonly Camera2D _camera = camera;
+    private readonly MarkdownNoteRenderer _noteRenderer = new();
 
     internal void Render(DrawingContext context, IReadOnlyList<BoardObject> objects, BoardObject? selected)
     {
@@ -40,7 +41,7 @@ internal sealed class BoardRenderer(Camera2D camera)
                 continue;
 
             if (obj is TextNoteObject note)
-                DrawTextNote(context, note, bounds);
+                _noteRenderer.Draw(context, note, bounds, _camera.Zoom);
             else if (obj is ImageObject image)
                 context.DrawImage(image.Bitmap, bounds);
             else if (obj is InitiativeTrackerObject tracker)
@@ -54,8 +55,6 @@ internal sealed class BoardRenderer(Camera2D camera)
         }
     }
 
-    private static readonly IBrush NoteBackground = new SolidColorBrush(Color.Parse("#FFF0BC"));
-    private static readonly IBrush NoteForeground = new SolidColorBrush(Color.Parse("#292317"));
     private static readonly IBrush TrackerBackground = new SolidColorBrush(Color.Parse("#252933"));
     private static readonly IBrush TrackerButton = new SolidColorBrush(Color.Parse("#39465B"));
     private static readonly IBrush TrackerActive = new SolidColorBrush(Color.Parse("#315963"));
@@ -192,24 +191,6 @@ internal sealed class BoardRenderer(Camera2D camera)
             textAlignment: alignment, textTrimming: TextTrimming.CharacterEllipsis,
             maxWidth: bounds.Width, maxHeight: bounds.Height, maxLines: 1);
         layout.Draw(context, bounds.Position);
-    }
-
-    private void DrawTextNote(DrawingContext context, TextNoteObject note, Rect bounds)
-    {
-        context.DrawRectangle(NoteBackground, null, bounds);
-        if (note.Text.Length == 0)
-            return;
-
-        double scale = _camera.Zoom;
-        Rect content = bounds.Deflate(new Thickness(10 * scale));
-        if (content.Width <= 0 || content.Height <= 0)
-            return;
-
-        using var clip = context.PushClip(content);
-        using var layout = new TextLayout(note.Text, Typeface.Default, 14 * scale,
-            NoteForeground, textWrapping: TextWrapping.Wrap, textTrimming: TextTrimming.CharacterEllipsis,
-            maxWidth: content.Width, maxHeight: content.Height);
-        layout.Draw(context, content.Position);
     }
 
     private void DrawSelection(DrawingContext context, BoardObject? selected)
