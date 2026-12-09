@@ -1,10 +1,12 @@
 using System;
 using System.IO;
+using SoundFlow.Abstracts;
 using SoundFlow.Abstracts.Devices;
 using SoundFlow.Backends.MiniAudio;
 using SoundFlow.Components;
 using SoundFlow.Enums;
-using SoundFlow.Providers;
+using SoundFlow.Interfaces;
+using SoundFlow.Metadata.Models;
 using SoundFlow.Structs;
 
 namespace GMStudio.Core;
@@ -30,10 +32,8 @@ internal sealed class SoundFlowBackend : IDisposable
     {
         using var engine = new MiniAudioEngine();
         using var stream = File.OpenRead(path);
-        using var provider = new StreamDataProvider(engine, AudioFormat.Dvd, stream);
-        if (provider.Length <= 0 || !provider.CanSeek)
-            throw new InvalidDataException("This audio file has no seekable audio.");
-        return (double)provider.Length / (provider.SampleRate * AudioFormat.Dvd.Channels);
+        using var provider = new DecoderStream(engine, stream);
+        return provider.Duration;
     }
 
     internal IAudioVoice Open(string path)
@@ -42,14 +42,12 @@ internal sealed class SoundFlowBackend : IDisposable
             throw new FileNotFoundException("Audio file unavailable. Use Edit to relink.");
 
         var stream = File.OpenRead(path);
-        StreamDataProvider? provider = null;
+        DecoderStream? provider = null;
         SoundPlayer? player = null;
         try
         {
             _engine ??= new MiniAudioEngine();
-            provider = new StreamDataProvider(_engine, AudioFormat.Dvd, stream);
-            if (provider.Length <= 0 || !provider.CanSeek)
-                throw new InvalidDataException("This audio file has no seekable audio.");
+            provider = new DecoderStream(_engine, stream);
             if (_device == null)
             {
                 var device = _engine.InitializePlaybackDevice(null, AudioFormat.Dvd);
@@ -76,10 +74,72 @@ internal sealed class SoundFlowBackend : IDisposable
         finally { _engine?.Dispose(); }
     }
 
-    private sealed class Voice(AudioPlaybackDevice device, SoundPlayer player, StreamDataProvider provider) : IAudioVoice
+    // Keep length and cursor in the decoder's output format. Source metadata can use
+    // a different sample rate or channel count and overstate the playable duration.
+    private sealed class DecoderStream : ISoundDataProvider
+    {
+        private readonly Stream _stream;
+        private readonly ISoundDecoder _decoder;
+
+        internal DecoderStream(AudioEngine engine, Stream stream)
+        {
+            _stream = stream;
+            _decoder = engine.CreateDecoder(stream, out _, AudioFormat.Dvd);
+            Length = _decoder.Length;
+            if (Length <= 0 || !_stream.CanSeek || _decoder.SampleRate <= 0 || _decoder.Channels <= 0)
+            {
+                _decoder.Dispose();
+                throw new InvalidDataException("This audio file has no seekable audio.");
+            }
+        }
+
+        public int Position { get; private set; }
+        public int Length { get; }
+        public int SampleRate => _decoder.SampleRate;
+        public SampleFormat SampleFormat => _decoder.SampleFormat;
+        public bool CanSeek => _stream.CanSeek;
+        public bool IsDisposed { get; private set; }
+        public SoundFormatInfo? FormatInfo => null;
+        internal double Duration => (double)Length / SampleRate / _decoder.Channels;
+
+        public event EventHandler<EventArgs>? EndOfStreamReached
+        {
+            add => _decoder.EndOfStreamReached += value;
+            remove => _decoder.EndOfStreamReached -= value;
+        }
+
+        public event EventHandler<PositionChangedEventArgs>? PositionChanged;
+
+        public int ReadBytes(Span<float> buffer)
+        {
+            int count = _decoder.Decode(buffer);
+            Position += count;
+            PositionChanged?.Invoke(this, new PositionChangedEventArgs(Position));
+            return count;
+        }
+
+        public void Seek(int position)
+        {
+            if (!_decoder.Seek(position))
+                throw new IOException("The audio source could not seek to that position.");
+            Position = position;
+            PositionChanged?.Invoke(this, new PositionChangedEventArgs(Position));
+        }
+
+        public void Dispose()
+        {
+            if (IsDisposed)
+                return;
+            IsDisposed = true;
+            try { _decoder.Dispose(); }
+            finally { _stream.Dispose(); }
+        }
+    }
+
+    private sealed class Voice(AudioPlaybackDevice device, SoundPlayer player, DecoderStream provider) : IAudioVoice
     {
         public double Position => player.Time;
-        public double Duration => player.Duration;
+        public double Duration => provider.Duration;
         public bool Ended => player.State == PlaybackState.Stopped;
         public bool Loop { set => player.IsLooping = value; }
         public double Gain { set => player.Volume = (float)value; }
