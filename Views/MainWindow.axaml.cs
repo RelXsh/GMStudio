@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Avalonia;
@@ -43,7 +44,76 @@ public partial class MainWindow : Window
         Board.EditNoteRequested += OnEditNote;
         Board.EditInitiativeRequested += OnEditInitiative;
         Board.EditEnemyRequested += OnEditEnemy;
+        WidgetSearch.TextChanged += (_, _) => FilterWidgets();
+        WidgetGallery.AddHandler(InputElement.KeyDownEvent, OnGalleryKeyDown, RoutingStrategies.Tunnel);
         UpdateTitle();
+    }
+
+    private void OnToggleGallery(object? sender, RoutedEventArgs e)
+    {
+        if (WidgetGallery.IsVisible)
+            CloseGallery();
+        else
+            OpenGallery();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Handled || !Editor.IsEnabled || Board.IsInteracting || e.Source is TextBox
+            || WidgetSearch.IsFocused || _noteEdit?.Input.IsFocused == true)
+            return;
+
+        if (e.Key == Key.A && e.KeyModifiers == KeyModifiers.Shift)
+        {
+            OpenGallery();
+            e.Handled = true;
+        }
+    }
+
+    private void OpenGallery()
+    {
+        WidgetGallery.IsVisible = true;
+        WidgetSearch.Focus();
+        WidgetSearch.SelectAll();
+    }
+
+    private void CloseGallery()
+    {
+        WidgetGallery.IsVisible = false;
+        Board.Focus();
+    }
+
+    private void FilterWidgets()
+    {
+        var terms = (WidgetSearch.Text ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        bool anyMatch = false;
+        foreach (var button in WidgetEntries.Children.OfType<Button>())
+        {
+            var keywords = (string)button.Tag!;
+            button.IsVisible = terms.All(term => keywords.Contains(term, StringComparison.OrdinalIgnoreCase));
+            anyMatch |= button.IsVisible;
+        }
+
+        NoWidgetsFound.IsVisible = !anyMatch;
+    }
+
+    private void OnGalleryKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyModifiers != KeyModifiers.None)
+            return;
+
+        if (e.Key == Key.Escape)
+        {
+            CloseGallery();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && WidgetSearch.IsFocused)
+        {
+            var firstMatch = WidgetEntries.Children.OfType<Button>().FirstOrDefault(button => button.IsVisible);
+            firstMatch?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            e.Handled = true;
+        }
     }
 
     private void OnAddRectangle(object? sender, RoutedEventArgs e) => Board.AddRectangle();
