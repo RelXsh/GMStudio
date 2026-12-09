@@ -8,18 +8,32 @@ namespace GMStudio.Controls;
 
 internal static class BoardGeometry
 {
-    internal static Rect GetScreenBounds(Camera2D camera, BoardObject obj)
+    internal static Rect GetScreenBounds(Camera2D camera, BoardObject obj) =>
+        GetScreenBounds(camera, obj.Bounds);
+
+    internal static Rect GetScreenBounds(Camera2D camera, Rect bounds)
     {
         return new Rect(
-            camera.WorldToScreen(obj.Position),
+            camera.WorldToScreen(bounds.Position),
             new Size(
-                obj.Size.Width * camera.Zoom,
-                obj.Size.Height * camera.Zoom
+                bounds.Width * camera.Zoom,
+                bounds.Height * camera.Zoom
             )
         );
     }
 
-    internal static Dictionary<ResizeHandle, Rect> GetResizeHandles(BoardObject obj, Rect bounds)
+    internal static Rect GetSelectionBounds(IReadOnlyList<BoardObject> selection)
+    {
+        Rect bounds = selection[0].Bounds;
+        for (int i = 1; i < selection.Count; i++)
+            bounds = bounds.Union(selection[i].Bounds);
+        return bounds;
+    }
+
+    internal static bool IsCorner(ResizeHandle handle) => handle is ResizeHandle.TopLeft or ResizeHandle.TopRight
+        or ResizeHandle.BottomLeft or ResizeHandle.BottomRight;
+
+    internal static Dictionary<ResizeHandle, Rect> GetResizeHandles(IReadOnlyList<BoardObject> selection, Rect bounds)
     {
         const double size = 8;
 
@@ -56,31 +70,29 @@ internal static class BoardGeometry
                 Handle(bounds.Left, cy)
         };
 
-        if (obj is ImageObject image)
+        if (selection.Count == 1 && selection[0] is ImageObject { IsLocked: true })
+            handles.Clear();
+        else if (selection.Count > 1 || selection[0] is ImageObject)
         {
-            if (image.IsLocked)
-                handles.Clear();
-            else
-            {
-                handles.Remove(ResizeHandle.Top);
-                handles.Remove(ResizeHandle.Right);
-                handles.Remove(ResizeHandle.Bottom);
-                handles.Remove(ResizeHandle.Left);
-            }
+            handles.Remove(ResizeHandle.Top);
+            handles.Remove(ResizeHandle.Right);
+            handles.Remove(ResizeHandle.Bottom);
+            handles.Remove(ResizeHandle.Left);
         }
 
         return handles;
     }
 
-    internal static ResizeHandle HitTestResizeHandle(Camera2D camera, BoardObject? selected, Point point)
+    internal static ResizeHandle HitTestResizeHandle(Camera2D camera, IReadOnlyList<BoardObject> selection, Point point)
     {
-        if (selected == null)
+        if (selection.Count == 0)
             return ResizeHandle.None;
 
         // Small objects at low zoom can have overlapping handle rectangles.
         var closest = ResizeHandle.None;
         double closestDistance = double.PositiveInfinity;
-        foreach (var (handle, bounds) in GetResizeHandles(selected, GetScreenBounds(camera, selected)))
+        Rect screenBounds = GetScreenBounds(camera, GetSelectionBounds(selection));
+        foreach (var (handle, bounds) in GetResizeHandles(selection, screenBounds))
         {
             if (!bounds.Contains(point))
                 continue;

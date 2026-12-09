@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Avalonia;
 using GMStudio.Core;
 using GMStudio.Models;
@@ -17,10 +18,15 @@ internal sealed class BoardInteraction(BoardEditor editor)
     private Point _editStartPointer;
     private int _editStartIndex;
     private WidgetHitZone? _pressedZone;
+    private BoardObject? _pressedWidget;
+    private BoardEditor.ObjectTransform[]? _groupStart;
+    private Point _marqueeStartScreen;
+    private bool _marqueeAdditive;
 
     private Camera2D Camera => editor.Camera;
     private BoardObject? SelectedObject => editor.Selection;
     internal InteractionMode Mode { get; private set; }
+    internal Rect? Marquee { get; private set; }
 
     internal event Action<TextNoteObject>? EditNoteRequested;
     internal event Action<InitiativeTrackerObject>? EditInitiativeRequested;
@@ -28,12 +34,12 @@ internal sealed class BoardInteraction(BoardEditor editor)
 
     internal ResizeHandle GetResizeCursor(Point point) => Mode switch
     {
-        InteractionMode.Idle => BoardGeometry.HitTestResizeHandle(Camera, SelectedObject, point),
+        InteractionMode.Idle => BoardGeometry.HitTestResizeHandle(Camera, editor.SelectedObjects, point),
         InteractionMode.Resizing => _resizeHandle,
         _ => ResizeHandle.None
     };
 
-    internal void Press(Point point, bool middleButton, int clickCount)
+    internal void Press(Point point, bool middleButton, int clickCount, bool extendSelection = false)
     {
         if (Mode != InteractionMode.Idle)
             return;
@@ -47,21 +53,48 @@ internal sealed class BoardInteraction(BoardEditor editor)
 
         Point worldPoint = Camera.ScreenToWorld(point);
         _resizeHandle = GetResizeCursor(point);
-        if (_resizeHandle == ResizeHandle.None)
-            editor.SelectAt(worldPoint);
-
-        if (SelectedObject is not { } selected || selected is ImageObject { IsLocked: true })
-            return;
-
-        if (_resizeHandle == ResizeHandle.None)
+        bool scaleFromCorner = extendSelection && BoardGeometry.IsCorner(_resizeHandle);
+        if (_resizeHandle == ResizeHandle.None || (extendSelection && !scaleFromCorner))
         {
-            _pressedZone = HitTestWidget(selected, point, clickCount);
+            var hit = editor.HitTest(worldPoint);
+            if (hit == null)
+            {
+                _marqueeStartScreen = point;
+                _editStartPointer = worldPoint;
+                _marqueeAdditive = extendSelection;
+                Mode = InteractionMode.Marquee;
+                return;
+            }
+
+            if (extendSelection)
+            {
+                editor.ToggleSelection(hit);
+                return;
+            }
+
+            if (!editor.SelectedObjects.Contains(hit))
+                editor.SelectAt(worldPoint);
+            _resizeHandle = ResizeHandle.None;
+
+            _pressedZone = HitTestWidget(hit, point, clickCount);
             if (_pressedZone != null)
             {
+                _pressedWidget = hit;
                 Mode = InteractionMode.WidgetPress;
                 return;
             }
         }
+
+        if (editor.SelectedObjects.Count > 1 || scaleFromCorner)
+        {
+            Mode = _resizeHandle == ResizeHandle.None ? InteractionMode.Dragging : InteractionMode.Resizing;
+            _editStartBounds = BoardGeometry.GetSelectionBounds(editor.SelectedObjects);
+            _editStartPointer = worldPoint;
+            _groupStart = editor.BeginSelectionTransform();
+            return;
+        }
+        if (SelectedObject is not { } selected || selected is ImageObject { IsLocked: true })
+            return;
 
         Mode = _resizeHandle == ResizeHandle.None ? InteractionMode.Dragging : InteractionMode.Resizing;
         _editStartIndex = editor.BringToFront(selected);
@@ -74,14 +107,14 @@ internal sealed class BoardInteraction(BoardEditor editor)
         Rect bounds = BoardGeometry.GetScreenBounds(Camera, obj);
         if (obj is EnemyStatBlockObject enemy)
         {
-            Rect edit = EnemyStatBlockLayout.EditBounds(bounds, Camera.Zoom);
+            Rect edit = EnemyStatBlockLayout.EditBounds(bounds, Camera.Zoom * enemy.LayoutScale);
             if (edit.Contains(point) || clickCount == 2)
                 return new WidgetHitZone(edit.Contains(point) ? edit : bounds, () => EditEnemyRequested?.Invoke(enemy));
         }
 
         if (obj is DiceTrayObject tray)
         {
-            double scale = Camera.Zoom;
+            double scale = Camera.Zoom * tray.LayoutScale;
             var dice = DiceTrayObject.Dice;
             for (int index = 0; index < dice.Length; index++)
             {
@@ -108,7 +141,7 @@ internal sealed class BoardInteraction(BoardEditor editor)
         {
             foreach (var action in InitiativeTrackerLayout.Actions)
             {
-                Rect button = InitiativeTrackerLayout.GetActionBounds(bounds, Camera.Zoom, action);
+                Rect button = InitiativeTrackerLayout.GetActionBounds(bounds, Camera.Zoom * tracker.LayoutScale, action);
                 if (button.Contains(point))
                     return new WidgetHitZone(button, () => ActivateTracker(tracker, action));
             }
@@ -141,6 +174,12 @@ internal sealed class BoardInteraction(BoardEditor editor)
 
     internal void Move(Point point)
     {
+        if (_groupStart is { } group)
+        {
+            MoveGroup(group, Camera.ScreenToWorld(point) - _editStartPointer);
+            return;
+        }
+
         switch (Mode)
         {
             case InteractionMode.Panning:
@@ -159,6 +198,47 @@ internal sealed class BoardInteraction(BoardEditor editor)
             case InteractionMode.Resizing:
                 ResizeSelection(Camera.ScreenToWorld(point));
                 break;
+
+            case InteractionMode.Marquee:
+                var inside = new Point(Math.Clamp(point.X, 0, Camera.ViewportSize.Width),
+                    Math.Clamp(point.Y, 0, Camera.ViewportSize.Height));
+                Point world = Camera.ScreenToWorld(inside);
+                Vector screenDelta = point - _marqueeStartScreen;
+                Marquee = Math.Max(Math.Abs(screenDelta.X), Math.Abs(screenDelta.Y)) < 3
+                    ? null
+                    : new Rect(Math.Min(world.X, _editStartPointer.X), Math.Min(world.Y, _editStartPointer.Y),
+                        Math.Abs(world.X - _editStartPointer.X), Math.Abs(world.Y - _editStartPointer.Y));
+                break;
+        }
+    }
+
+    private void MoveGroup(BoardEditor.ObjectTransform[] group, Vector delta)
+    {
+        if (Mode == InteractionMode.Dragging)
+        {
+            foreach (var item in group)
+                BoardEditor.PreviewBounds(item.Object, new Rect(item.Bounds.Position + delta, item.Bounds.Size));
+            return;
+        }
+
+        bool fromLeft = _resizeHandle is ResizeHandle.TopLeft or ResizeHandle.BottomLeft;
+        bool fromTop = _resizeHandle is ResizeHandle.TopLeft or ResizeHandle.TopRight;
+        var anchor = new Point(fromLeft ? _editStartBounds.Right : _editStartBounds.Left,
+            fromTop ? _editStartBounds.Bottom : _editStartBounds.Top);
+        var diagonal = new Vector(fromLeft ? -_editStartBounds.Width : _editStartBounds.Width,
+            fromTop ? -_editStartBounds.Height : _editStartBounds.Height);
+        double minimum = group.Max(item => BoardObject.MinimumLayoutScale / item.Scale);
+        double maximum = group.Min(item => BoardObject.MaximumLayoutScale / item.Scale);
+        double factor = Math.Clamp(1 + (delta.X * diagonal.X + delta.Y * diagonal.Y)
+            / (diagonal.X * diagonal.X + diagonal.Y * diagonal.Y), minimum, maximum);
+
+        foreach (var item in group)
+        {
+            Rect original = item.Bounds;
+            Rect bounds = factor == 1 ? original : new Rect(anchor + (original.Position - anchor) * factor,
+                new Size(original.Width * factor, original.Height * factor));
+            BoardEditor.PreviewBounds(item.Object, bounds);
+            item.Object.LayoutScale = Math.Clamp(item.Scale * factor, BoardObject.MinimumLayoutScale, BoardObject.MaximumLayoutScale);
         }
     }
 
@@ -166,20 +246,22 @@ internal sealed class BoardInteraction(BoardEditor editor)
     {
         Move(point);
         var zone = _pressedZone;
-        var selected = SelectedObject;
+        var widget = _pressedWidget;
         var viewport = new Rect(Camera.ViewportSize);
+        if (Mode == InteractionMode.Marquee)
+            editor.SelectWithin(Marquee, _marqueeAdditive);
         EndGesture();
 
-        if (zone == null || selected == null || !viewport.Contains(point) || !zone.Bounds.Contains(point)
-            || editor.HitTest(Camera.ScreenToWorld(point)) != selected)
+        if (zone == null || widget == null || !viewport.Contains(point) || !zone.Bounds.Contains(point)
+            || editor.HitTest(Camera.ScreenToWorld(point)) != widget)
             return null;
 
         return () =>
         {
-            if (zone.BringToFront)
+            if (zone.BringToFront && editor.Selection == widget)
             {
-                int oldIndex = editor.BringToFront(selected);
-                editor.CommitBoundsEdit(selected, selected.Bounds, oldIndex);
+                int oldIndex = editor.BringToFront(widget);
+                editor.CommitBoundsEdit(widget, widget.Bounds, oldIndex);
             }
             zone.Activate();
         };
@@ -191,8 +273,15 @@ internal sealed class BoardInteraction(BoardEditor editor)
         Mode = InteractionMode.Idle;
         _resizeHandle = ResizeHandle.None;
         _pressedZone = null;
+        _pressedWidget = null;
+        Marquee = null;
 
-        if ((mode is InteractionMode.Dragging or InteractionMode.Resizing) && SelectedObject is { } selected)
+        if (_groupStart is { } group)
+        {
+            _groupStart = null;
+            editor.CommitSelectionTransform(group);
+        }
+        else if ((mode is InteractionMode.Dragging or InteractionMode.Resizing) && SelectedObject is { } selected)
             editor.CommitBoundsEdit(selected, _editStartBounds, _editStartIndex);
         else if (mode == InteractionMode.Panning)
             editor.NotifyCameraChanged();
@@ -200,7 +289,7 @@ internal sealed class BoardInteraction(BoardEditor editor)
 
     internal void Zoom(Point point, double wheelDelta)
     {
-        if (Mode == InteractionMode.WidgetPress)
+        if (Mode is InteractionMode.WidgetPress or InteractionMode.Marquee)
             return;
 
         Camera.ZoomAt(point, Math.Pow(1.15, wheelDelta));
@@ -236,6 +325,8 @@ internal sealed class BoardInteraction(BoardEditor editor)
             EnemyStatBlockObject => (EnemyStatBlockObject.MinimumWidth, EnemyStatBlockObject.MinimumHeight),
             _ => (MinimumObjectSize, MinimumObjectSize)
         };
+        minimumWidth *= SelectedObject.LayoutScale;
+        minimumHeight *= SelectedObject.LayoutScale;
 
         if (_resizeHandle is ResizeHandle.TopLeft or ResizeHandle.Left or ResizeHandle.BottomLeft)
             left = Math.Min(left + delta.X, right - minimumWidth);
@@ -261,7 +352,7 @@ internal sealed class BoardInteraction(BoardEditor editor)
         Rect original = _editStartBounds;
         var diagonal = new Vector(fromLeft ? -original.Width : original.Width,
             fromTop ? -original.Height : original.Height);
-        double minimumScale = Math.Min(1, MinimumObjectSize / Math.Min(original.Width, original.Height));
+        double minimumScale = Math.Min(1, MinimumObjectSize * image.LayoutScale / Math.Min(original.Width, original.Height));
         double scale = Math.Max(minimumScale, 1 + (delta.X * diagonal.X + delta.Y * diagonal.Y)
             / (diagonal.X * diagonal.X + diagonal.Y * diagonal.Y));
         var size = new Size(original.Width * scale, original.Height * scale);

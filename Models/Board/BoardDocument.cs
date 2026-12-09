@@ -12,7 +12,8 @@ namespace GMStudio.Models;
 
 internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[] Objects)
 {
-    private const int CurrentVersion = 1;
+    private const int OriginalVersion = 1;
+    private const int ScaledWidgetsVersion = 2;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -20,11 +21,12 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
         RespectRequiredConstructorParameters = true
     };
 
-    internal static BoardDocument Empty { get; } = new(CurrentVersion, new BoardCamera(0, 0, 1), []);
+    internal static BoardDocument Empty { get; } = new(OriginalVersion, new BoardCamera(0, 0, 1), []);
 
     internal static BoardDocument Capture(List<BoardObject> objects, Camera2D camera) =>
-        new(CurrentVersion, new BoardCamera(camera.Position.X, camera.Position.Y, camera.Zoom),
-            objects.ConvertAll(obj => obj switch
+        new(objects.Exists(obj => obj.LayoutScale != 1) ? ScaledWidgetsVersion : OriginalVersion,
+            new BoardCamera(camera.Position.X, camera.Position.Y, camera.Zoom),
+            objects.ConvertAll(obj => (obj switch
             {
                 RectangleObject => new BoardItem(obj.Id, "rectangle", obj.Position.X, obj.Position.Y,
                     obj.Size.Width, obj.Size.Height),
@@ -40,7 +42,7 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
                     enemy.Position.Y, enemy.Size.Width, enemy.Size.Height,
                     Enemy: new SavedEnemy(enemy.State.Name, enemy.State.Portrait?.Data, enemy.State.Properties)),
                 _ => throw new InvalidDataException("The board contains an unsupported object type.")
-            }).ToArray());
+            }) with { LayoutScale = obj.LayoutScale }).ToArray());
 
     internal List<BoardObject> CreateObjects()
     {
@@ -60,6 +62,7 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
             };
             obj.Position = new Point(item.X, item.Y);
             obj.Size = new Size(item.Width, item.Height);
+            obj.LayoutScale = item.LayoutScale;
             objects.Add(obj);
         }
 
@@ -100,7 +103,7 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
 
     private void Validate()
     {
-        if (Version != CurrentVersion)
+        if (Version is not (OriginalVersion or ScaledWidgetsVersion))
             throw new InvalidDataException($"Unsupported board file version ({Version}).");
         if (Camera == null || !ValidCoordinate(Camera.X) || !ValidCoordinate(Camera.Y)
             || !double.IsFinite(Camera.Zoom) || Camera.Zoom is < 0.1 or > 5)
@@ -114,7 +117,9 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
             if (item == null || item.Id == Guid.Empty || !ids.Add(item.Id)
                 || !ValidCoordinate(item.X) || !ValidCoordinate(item.Y)
                 || !ValidCoordinate(item.Width) || !ValidCoordinate(item.Height)
-                || item.Width <= 0 || item.Height <= 0)
+                || item.Width <= 0 || item.Height <= 0 || !double.IsFinite(item.LayoutScale)
+                || item.LayoutScale is < BoardObject.MinimumLayoutScale or > BoardObject.MaximumLayoutScale
+                || (Version == OriginalVersion && item.LayoutScale != 1))
                 throw new InvalidDataException("The board contains invalid object data.");
 
             if (item.Type == "textNote" && item.Text == null)
@@ -122,13 +127,13 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
             if (item.Type == "image" && (item.ImageData == null || item.ImageData.Length is <= 0 or > BoardImage.MaximumBytes))
                 throw new InvalidDataException("An embedded image is missing or exceeds 20 MiB.");
             if (item.Type == "initiativeTracker" && (item.Tracker?.IsValid() != true
-                || item.Width < InitiativeTrackerObject.MinimumWidth || item.Height < InitiativeTrackerObject.MinimumHeight))
+                || !item.FitsLayout(InitiativeTrackerObject.MinimumWidth, InitiativeTrackerObject.MinimumHeight)))
                 throw new InvalidDataException("An initiative tracker contains invalid combatant data.");
             if (item.Type == "diceTray"
-                && (item.Width < DiceTrayObject.MinimumWidth || item.Height < DiceTrayObject.MinimumHeight))
+                && !item.FitsLayout(DiceTrayObject.MinimumWidth, DiceTrayObject.MinimumHeight))
                 throw new InvalidDataException("A dice tray has invalid dimensions.");
             if (item.Type == "enemyStatBlock" && (item.Enemy?.IsValid() != true
-                || item.Width < EnemyStatBlockObject.MinimumWidth || item.Height < EnemyStatBlockObject.MinimumHeight))
+                || !item.FitsLayout(EnemyStatBlockObject.MinimumWidth, EnemyStatBlockObject.MinimumHeight)))
                 throw new InvalidDataException("An enemy stat block contains invalid data.");
             if (item.Type is not ("rectangle" or "textNote" or "image" or "initiativeTracker" or "diceTray" or "enemyStatBlock"))
                 throw new InvalidDataException($"Unsupported board object type ({item.Type}).");
@@ -142,7 +147,11 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
 internal sealed record BoardCamera(double X, double Y, double Zoom);
 internal sealed record BoardItem(Guid Id, string Type, double X, double Y, double Width, double Height,
     string? Text = null, byte[]? ImageData = null, bool IsLocked = false, InitiativeState? Tracker = null,
-    SavedEnemy? Enemy = null);
+    SavedEnemy? Enemy = null, double LayoutScale = 1)
+{
+    internal bool FitsLayout(double width, double height) =>
+        Width / LayoutScale + 1e-8 >= width && Height / LayoutScale + 1e-8 >= height;
+}
 
 internal sealed record SavedEnemy(string Name, byte[]? Portrait, EnemyProperty[] Properties)
 {

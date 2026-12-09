@@ -58,7 +58,7 @@ public class BoardViewport : Control
         ClipToBounds = true;
         Focusable = true;
         _editor.SelectionChanged += (_, _) =>
-            SetAndRaise(HasSelectionProperty, ref _hasSelection, SelectedObject != null);
+            SetAndRaise(HasSelectionProperty, ref _hasSelection, _editor.SelectedObjects.Count > 0);
         _editor.DocumentChanged += (_, _) =>
         {
             InvalidateVisual();
@@ -70,7 +70,7 @@ public class BoardViewport : Control
     {
         base.Render(context);
         Camera.ViewportSize = Bounds.Size;
-        _renderer.Render(context, _editor.Objects, SelectedObject);
+        _renderer.Render(context, _editor.Objects, _editor.SelectedObjects, _interaction.Marquee);
     }
 
     private void SetResizeCursor(ResizeHandle handle)
@@ -102,7 +102,7 @@ public class BoardViewport : Control
         if (!middleButton)
             Focus();
 
-        _interaction.Press(point.Position, middleButton, e.ClickCount);
+        _interaction.Press(point.Position, middleButton, e.ClickCount, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
         SetResizeCursor(_interaction.GetResizeCursor(point.Position));
         if (IsInteracting)
         {

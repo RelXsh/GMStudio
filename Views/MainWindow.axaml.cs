@@ -215,7 +215,7 @@ public partial class MainWindow : Window
             Math.Clamp(bounds.Y, 0, Board.Bounds.Height - height), 0, 0);
         edit.Input.Width = width;
         edit.Input.Height = height;
-        edit.Input.FontSize = Math.Clamp(14 * bounds.Width / edit.Note.Size.Width, 13, 30);
+        edit.Input.FontSize = Math.Clamp(14 * edit.Note.LayoutScale * bounds.Width / edit.Note.Size.Width, 13, 30);
     }
 
     private void OnNoteEditorKeyDown(object? sender, KeyEventArgs e)

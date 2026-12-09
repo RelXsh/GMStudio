@@ -14,6 +14,9 @@ internal sealed class BoardEditor
     private readonly BoardScene _scene = new();
     private readonly Stack<BoardEdit> _undoHistory = new();
     private readonly Stack<BoardEdit> _redoHistory = new();
+    private BoardObject[] _selection = [];
+
+    internal sealed record ObjectTransform(BoardObject Object, Rect Bounds, double Scale, int Index);
 
     internal BoardEditor(bool includeDemoObjects = false)
     {
@@ -26,7 +29,8 @@ internal sealed class BoardEditor
 
     internal Camera2D Camera { get; } = new();
     internal IReadOnlyList<BoardObject> Objects => _scene.Objects;
-    internal BoardObject? Selection { get; private set; }
+    internal BoardObject? Selection => _selection.Length == 1 ? _selection[0] : null;
+    internal IReadOnlyList<BoardObject> SelectedObjects => _selection;
     internal event EventHandler? SelectionChanged;
     internal event EventHandler? DocumentChanged;
 
@@ -52,12 +56,40 @@ internal sealed class BoardEditor
 
     private void Select(BoardObject? obj)
     {
-        if (Selection == obj)
+        SetSelection(obj == null ? [] : [obj]);
+    }
+
+    private void SetSelection(BoardObject[] objects)
+    {
+        if (_selection.SequenceEqual(objects))
             return;
 
-        Selection = obj;
+        _selection = objects;
         SelectionChanged?.Invoke(this, EventArgs.Empty);
     }
+
+    internal void ToggleSelection(BoardObject obj)
+    {
+        if (obj is ImageObject { IsLocked: true })
+            return;
+
+        SetSelection(_selection.Contains(obj)
+            ? _selection.Where(selected => selected != obj).ToArray()
+            : [.. _selection.Where(IsGroupMember), obj]);
+    }
+
+    internal void SelectWithin(Rect? area, bool additive)
+    {
+        var matches = area is { } bounds
+            ? _scene.Objects.Where(obj => IsGroupMember(obj) && bounds.Intersects(obj.Bounds)).ToArray()
+            : [];
+        if (additive && matches.Length == 0)
+            return;
+
+        SetSelection(additive ? _selection.Where(IsGroupMember).Union(matches).ToArray() : matches);
+    }
+
+    private static bool IsGroupMember(BoardObject obj) => obj is not ImageObject { IsLocked: true };
 
     internal void AddObject(BoardObject obj, Point center)
     {
@@ -69,12 +101,24 @@ internal sealed class BoardEditor
 
     internal bool DeleteSelection()
     {
-        if (Selection is not { } obj)
+        if (_selection.Length == 0)
             return false;
 
-        int index = _scene.Objects.IndexOf(obj);
-        RemoveObject(obj);
-        RecordEdit(new BoardEdit(() => InsertObject(obj, index), () => RemoveObject(obj)));
+        var deleted = CaptureTransforms(_selection);
+        void RemoveSelected()
+        {
+            foreach (var item in deleted)
+                _scene.Objects.Remove(item.Object);
+            SetSelection(_selection.Where(obj => !deleted.Any(item => item.Object == obj)).ToArray());
+        }
+
+        RemoveSelected();
+        RecordEdit(new BoardEdit(() =>
+        {
+            foreach (var item in deleted)
+                _scene.Objects.Insert(item.Index, item.Object);
+            SetSelection(deleted.Select(item => item.Object).ToArray());
+        }, RemoveSelected));
         return true;
     }
 
@@ -132,6 +176,43 @@ internal sealed class BoardEditor
         return previousIndex;
     }
 
+    internal ObjectTransform[] BeginSelectionTransform()
+    {
+        var before = CaptureTransforms(_selection);
+        foreach (var item in before)
+            _scene.Objects.Remove(item.Object);
+        _scene.Objects.AddRange(before.Select(item => item.Object));
+        return before;
+    }
+
+    internal void CommitSelectionTransform(ObjectTransform[] before)
+    {
+        var after = CaptureTransforms(before.Select(item => item.Object));
+        if (!before.SequenceEqual(after))
+            RecordEdit(new BoardEdit(() => ApplyTransforms(before), () => ApplyTransforms(after)));
+    }
+
+    private ObjectTransform[] CaptureTransforms(IEnumerable<BoardObject> objects)
+    {
+        var set = objects.ToHashSet();
+        return _scene.Objects.Select((obj, index) => (obj, index))
+            .Where(item => set.Contains(item.obj))
+            .Select(item => new ObjectTransform(item.obj, item.obj.Bounds, item.obj.LayoutScale, item.index))
+            .ToArray();
+    }
+
+    private void ApplyTransforms(ObjectTransform[] transforms)
+    {
+        foreach (var item in transforms)
+            _scene.Objects.Remove(item.Object);
+        foreach (var item in transforms)
+        {
+            PreviewBounds(item.Object, item.Bounds);
+            item.Object.LayoutScale = item.Scale;
+            _scene.Objects.Insert(item.Index, item.Object);
+        }
+    }
+
     internal static void PreviewBounds(BoardObject obj, Rect bounds)
     {
         obj.Position = bounds.Position;
@@ -179,8 +260,8 @@ internal sealed class BoardEditor
     private void RemoveObject(BoardObject obj)
     {
         _scene.Objects.Remove(obj);
-        if (Selection == obj)
-            Select(null);
+        if (_selection.Contains(obj))
+            SetSelection(_selection.Where(selected => selected != obj).ToArray());
     }
 
     private void RecordEdit(BoardEdit edit)

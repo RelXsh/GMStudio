@@ -15,16 +15,21 @@ internal sealed class BoardRenderer(Camera2D camera)
     private readonly Camera2D _camera = camera;
     private readonly MarkdownNoteRenderer _noteRenderer = new();
 
-    internal void Render(DrawingContext context, IReadOnlyList<BoardObject> objects, BoardObject? selected)
+    internal void Render(DrawingContext context, IReadOnlyList<BoardObject> objects,
+        IReadOnlyList<BoardObject> selection, Rect? marquee)
     {
         var viewport = new Rect(_camera.ViewportSize);
         context.FillRectangle(BackgroundBrush, viewport);
         DrawGrid(context);
         DrawObjects(context, objects, viewport);
-        DrawSelection(context, selected);
+        DrawSelection(context, selection);
+        if (marquee is { } area)
+            context.DrawRectangle(MarqueeBrush, SelectionPen, BoardGeometry.GetScreenBounds(_camera, area));
     }
 
     private static readonly Pen SelectionPen = new(Brushes.DeepSkyBlue, 2);
+    private static readonly Pen GroupMemberPen = new(Brushes.DeepSkyBlue, 1);
+    private static readonly IBrush MarqueeBrush = new SolidColorBrush(Color.FromArgb(42, 0, 191, 255));
 
     private static readonly IBrush BackgroundBrush =
         new SolidColorBrush(Color.Parse("#18181B"));
@@ -41,7 +46,7 @@ internal sealed class BoardRenderer(Camera2D camera)
                 continue;
 
             if (obj is TextNoteObject note)
-                _noteRenderer.Draw(context, note, bounds, _camera.Zoom);
+                _noteRenderer.Draw(context, note, bounds, _camera.Zoom * note.LayoutScale);
             else if (obj is ImageObject image)
                 context.DrawImage(image.Bitmap, bounds);
             else if (obj is InitiativeTrackerObject tracker)
@@ -60,7 +65,7 @@ internal sealed class BoardRenderer(Camera2D camera)
     private static readonly IBrush TrackerActive = new SolidColorBrush(Color.Parse("#315963"));
     private void DrawEnemyStatBlock(DrawingContext context, EnemyStatBlockObject enemy, Rect bounds)
     {
-        double scale = _camera.Zoom;
+        double scale = _camera.Zoom * enemy.LayoutScale;
         using var clip = context.PushClip(bounds);
         context.DrawRectangle(TrackerBackground, null, bounds);
 
@@ -113,7 +118,7 @@ internal sealed class BoardRenderer(Camera2D camera)
 
     private void DrawDiceTray(DrawingContext context, DiceTrayObject tray, Rect bounds)
     {
-        double scale = _camera.Zoom;
+        double scale = _camera.Zoom * tray.LayoutScale;
         using var clip = context.PushClip(bounds);
         context.DrawRectangle(TrackerBackground, null, bounds);
         DrawWidgetText(context, "Dice tray", new Rect(bounds.X + 10 * scale, bounds.Y + 7 * scale,
@@ -146,7 +151,7 @@ internal sealed class BoardRenderer(Camera2D camera)
 
     private void DrawInitiativeTracker(DrawingContext context, InitiativeTrackerObject tracker, Rect bounds)
     {
-        double scale = _camera.Zoom;
+        double scale = _camera.Zoom * tracker.LayoutScale;
         using var clip = context.PushClip(bounds);
         context.DrawRectangle(TrackerBackground, null, bounds);
         DrawWidgetText(context, "Initiative", new Rect(bounds.X + 10 * scale, bounds.Y + 7 * scale,
@@ -193,16 +198,21 @@ internal sealed class BoardRenderer(Camera2D camera)
         layout.Draw(context, bounds.Position);
     }
 
-    private void DrawSelection(DrawingContext context, BoardObject? selected)
+    private void DrawSelection(DrawingContext context, IReadOnlyList<BoardObject> selection)
     {
-        if (selected == null)
+        if (selection.Count == 0)
             return;
 
-        Rect bounds = BoardGeometry.GetScreenBounds(_camera, selected);
+        if (selection.Count > 1)
+        {
+            foreach (var member in selection)
+                context.DrawRectangle(null, GroupMemberPen, BoardGeometry.GetScreenBounds(_camera, member));
+        }
 
+        Rect bounds = BoardGeometry.GetScreenBounds(_camera, BoardGeometry.GetSelectionBounds(selection));
         context.DrawRectangle(null, SelectionPen, bounds);
 
-        foreach (var handle in BoardGeometry.GetResizeHandles(selected, bounds).Values)
+        foreach (var handle in BoardGeometry.GetResizeHandles(selection, bounds).Values)
         {
             context.DrawRectangle(
                 Brushes.White,

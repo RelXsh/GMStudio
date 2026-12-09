@@ -6,5 +6,6 @@ public enum InteractionMode
     Panning,
     Dragging,
     Resizing,
-    WidgetPress
+    WidgetPress,
+    Marquee
 }

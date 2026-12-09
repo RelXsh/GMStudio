@@ -5,6 +5,7 @@ using Avalonia;
 using GMStudio.Controls;
 using GMStudio.Core;
 using GMStudio.Models;
+using GMStudio.Models.Board;
 
 CheckGestureAndSavedState();
 CheckDeletionAndHistoryBranch();
@@ -14,6 +15,7 @@ CheckResizeCaptureLoss();
 await CheckDiceTray();
 CheckEnemyStatBlock();
 CheckMarkdownNotes();
+await CheckGroupTransforms();
 Console.WriteLine("All BoardEditor and BoardInteraction checks passed.");
 
 static void CheckGestureAndSavedState()
@@ -283,6 +285,92 @@ static void CheckMarkdownNotes()
     editor.ReplaceDocument(editor.CaptureDocument());
     Require(editor.Objects[0] is TextNoteObject restored && restored.Text == source,
         "Board snapshots keep the original Markdown as note text.");
+}
+
+static async System.Threading.Tasks.Task CheckGroupTransforms()
+{
+    var editor = new BoardEditor();
+    editor.Camera.ViewportSize = new Size(900, 700);
+    var interaction = new BoardInteraction(editor);
+    Point Screen(Point world) => editor.Camera.WorldToScreen(world);
+    var rectangle = new RectangleObject();
+    var tray = new DiceTrayObject();
+    var outside = new TextNoteObject();
+    editor.AddObject(rectangle, new Point(-220, -100));
+    editor.AddObject(tray, new Point(80, -30));
+    editor.AddObject(outside, new Point(20, 200));
+    var saved = editor.DocumentState;
+
+    interaction.Press(Screen(new Point(-330, -185)), middleButton: false, clickCount: 1);
+    interaction.Move(Screen(new Point(260, 62)));
+    Require(interaction.Marquee.HasValue && interaction.Mode == InteractionMode.Marquee, "Blank-space drag previews a selection box.");
+    interaction.Release(Screen(new Point(260, 62)));
+    Require(editor.SelectedObjects.SequenceEqual(new BoardObject[] { rectangle, tray })
+        && editor.DocumentState == saved, "A marquee selects intersecting blocks without changing the saved state.");
+
+    Point trayCenter = Screen(tray.Bounds.Center);
+    interaction.Press(trayCenter, middleButton: false, clickCount: 1, extendSelection: true);
+    Require(editor.Selection == rectangle, "Shift-click toggles a selected object off.");
+    interaction.Press(trayCenter, middleButton: false, clickCount: 1, extendSelection: true);
+    Require(editor.SelectedObjects.Count == 2, "Shift-click adds the object back.");
+    var originals = editor.SelectedObjects.Select(obj => obj.Bounds).ToArray();
+    Vector translation = new(40, 25);
+    Point dragStart = Screen(rectangle.Bounds.Center);
+    interaction.Press(dragStart, middleButton: false, clickCount: 1);
+    interaction.Move(dragStart + translation / 2);
+    interaction.Release(dragStart + translation);
+    Require(rectangle.Bounds.Position == originals[0].Position + translation
+        && tray.Bounds.Position == originals[1].Position + translation
+        && editor.Objects.SequenceEqual(new BoardObject[] { outside, rectangle, tray }),
+        "Group dragging translates each widget and preserves their relative stacking.");
+
+    Rect moved = BoardGeometry.GetSelectionBounds(editor.SelectedObjects);
+    Point corner = Screen(moved.BottomRight);
+    interaction.Press(corner, middleButton: false, clickCount: 1);
+    interaction.Release(corner - new Vector(moved.Width / 2, moved.Height / 2));
+    Rect scaled = BoardGeometry.GetSelectionBounds(editor.SelectedObjects);
+    Require(scaled.TopLeft == moved.TopLeft && scaled.Width == moved.Width / 2 && scaled.Height == moved.Height / 2
+        && tray.Size.Width == originals[1].Width / 2 && tray.LayoutScale == 0.5 && rectangle.LayoutScale == 0.5,
+        "The opposite anchor, relative spacing, and widget contents scale uniformly.");
+
+    Rect trayScreen = BoardGeometry.GetScreenBounds(editor.Camera, tray);
+    Point roll = DiceTrayLayout.RollBounds(trayScreen, tray.LayoutScale, 4).Center;
+    interaction.Press(roll, middleButton: false, clickCount: 1);
+    Require(interaction.Mode == InteractionMode.WidgetPress, "A scaled button still receives clicks when grouped.");
+    interaction.Release(roll)?.Invoke();
+    Require(tray.LastRoll?.Values.Length == 4 && editor.SelectedObjects.Count == 2, "The button action preserves the group.");
+
+    Require(editor.Undo() && tray.LayoutScale == 1 && BoardGeometry.GetSelectionBounds(editor.SelectedObjects) == moved,
+        "One undo restores all geometry and content scales.");
+    Require(editor.Undo() && rectangle.Bounds == originals[0] && tray.Bounds == originals[1]
+        && editor.Objects.SequenceEqual(new BoardObject[] { rectangle, tray, outside }) && editor.DocumentState == saved,
+        "One undo restores the entire move and original stacking order.");
+    Require(editor.Redo() && editor.Redo() && BoardGeometry.GetSelectionBounds(editor.SelectedObjects) == scaled,
+        "Redo restores both group gestures.");
+    Require(editor.DeleteSelection() && editor.Objects.Count == 1 && editor.SelectedObjects.Count == 0
+        && editor.Undo() && editor.SelectedObjects.Count == 2, "Group deletion and restoration are each atomic.");
+
+    string path = Path.Combine(Path.GetTempPath(), $"gmstudio-group-{Guid.NewGuid():N}.gmboard");
+    try
+    {
+        await editor.CaptureDocument().WriteAsync(path);
+        editor.ReplaceDocument(await BoardDocument.ReadAsync(path));
+        Require(editor.Objects.OfType<DiceTrayObject>().Single().LayoutScale == 0.5 && editor.SelectedObjects.Count == 0,
+            "The saved scale survives reopening and selection stays temporary.");
+
+        var single = editor.Objects.OfType<DiceTrayObject>().Single();
+        editor.SelectAt(single.Bounds.Center);
+        Rect sizeBefore = single.Bounds;
+        var topLeft = Screen(sizeBefore.TopLeft);
+        interaction.Press(topLeft, middleButton: false, clickCount: 1, extendSelection: true);
+        interaction.Release(topLeft - new Vector(sizeBefore.Width, sizeBefore.Height));
+        Require(single.LayoutScale == 1 && single.Bounds.BottomRight == sizeBefore.BottomRight
+            && single.Size.Width == sizeBefore.Width * 2, "Shift on a single corner applies universal scaling.");
+    }
+    finally
+    {
+        File.Delete(path);
+    }
 }
 
 static void Require(bool condition, string message)
