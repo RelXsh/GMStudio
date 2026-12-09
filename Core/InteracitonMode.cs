@@ -1,9 +1,10 @@
-﻿namespace GMStudio.Core;
+namespace GMStudio.Core;
 
 public enum InteractionMode
 {
     Idle,
     Panning,
     Dragging,
-    Resizing
+    Resizing,
+    WidgetPress
 }

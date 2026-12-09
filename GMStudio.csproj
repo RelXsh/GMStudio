@@ -8,6 +8,8 @@
 
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
+    <Compile Remove="Tests\**\*.cs" />
+    <InternalsVisibleTo Include="GMStudio.EditorChecks" />
   </ItemGroup>
 
   <ItemGroup>

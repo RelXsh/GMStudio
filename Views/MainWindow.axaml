@@ -30,7 +30,9 @@
             <Button Content="Delete" Click="OnDeleteSelection"
                     IsEnabled="{Binding #Board.HasSelection}" ToolTip.Tip="Delete selected object (Del)" />
         </WrapPanel>
-        <controls:BoardViewport x:Name="Board" />
+        <Grid x:Name="BoardSurface" ClipToBounds="True">
+            <controls:BoardViewport x:Name="Board" />
+        </Grid>
     </DockPanel>
 	
 </Window>

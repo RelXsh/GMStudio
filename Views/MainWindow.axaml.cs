@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 using GMStudio.Models;
@@ -22,6 +23,9 @@ public partial class MainWindow : Window
     private (object? Edit, Point Position, double Zoom) _savedState;
     private bool _fileActionRunning;
     private bool _closeConfirmed;
+    private InlineNoteEdit? _noteEdit;
+
+    private sealed record InlineNoteEdit(TextNoteObject Note, TextBox Input, bool IsNew);
 
     private bool IsDirty => Board.DocumentState != _savedState;
 
@@ -29,7 +33,13 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _savedState = Board.DocumentState;
-        Board.DocumentChanged += (_, _) => UpdateTitle();
+        Board.DocumentChanged += (_, _) =>
+        {
+            UpdateTitle();
+            PositionNoteEditor();
+        };
+        Board.SizeChanged += (_, _) => PositionNoteEditor();
+        Board.BoardPressStarting += () => FinishNoteEdit(apply: true);
         Board.EditNoteRequested += OnEditNote;
         Board.EditInitiativeRequested += OnEditInitiative;
         UpdateTitle();
@@ -73,64 +83,96 @@ public partial class MainWindow : Window
         Board.AddImage(await ImageObject.ReadAsync(stream));
     });
 
-    private async void OnAddNote(object? sender, RoutedEventArgs e)
+    private void OnAddNote(object? sender, RoutedEventArgs e)
     {
         if (Board.IsInteracting)
             return;
 
-        string? text = await ShowNoteEditorAsync("Add note", string.Empty);
-        if (text != null)
-            Board.AddNote(text);
-        Board.Focus();
+        FinishNoteEdit(apply: true);
+        OpenNoteEditor(Board.CreateNoteDraft(), isNew: true);
     }
 
-    private async void OnEditNote(TextNoteObject note)
-    {
-        string? text = await ShowNoteEditorAsync("Edit note", note.Text);
-        if (text != null)
-            Board.EditNote(note, text);
-        Board.Focus();
-    }
+    private void OnEditNote(TextNoteObject note) => OpenNoteEditor(note, isNew: false);
 
-    private Task<string?> ShowNoteEditorAsync(string title, string text)
+    private void OpenNoteEditor(TextNoteObject note, bool isNew)
     {
+        FinishNoteEdit(apply: true);
+        Board.RevealNoteForEditing(note);
         var input = new TextBox
         {
-            Text = text,
+            Text = note.Text,
             AcceptsReturn = true,
             TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-            PlaceholderText = "Note text"
+            PlaceholderText = "Note text",
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            CaretIndex = note.Text.Length
         };
-        var apply = new Button { Content = title == "Add note" ? "Add" : "Apply" };
-        var cancel = new Button { Content = "Cancel", IsCancel = true };
-        var buttons = new StackPanel
+        Avalonia.Automation.AutomationProperties.SetName(input, "Note text");
+        Avalonia.Automation.AutomationProperties.SetHelpText(input, "Ctrl+Enter applies the edit. Escape cancels it.");
+        ToolTip.SetTip(input, "Ctrl+Enter to apply · Esc to cancel");
+        input.AddHandler(InputElement.KeyDownEvent, OnNoteEditorKeyDown, RoutingStrategies.Tunnel);
+        input.LostFocus += (_, _) =>
         {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 8,
-            Margin = new Thickness(0, 12, 0, 0),
-            Children = { apply, cancel }
+            if (_noteEdit?.Input == input)
+                FinishNoteEdit(apply: true);
         };
-        DockPanel.SetDock(buttons, Dock.Bottom);
 
-        var dialog = new Window
+        _noteEdit = new InlineNoteEdit(note, input, isNew);
+        BoardSurface.Children.Add(input);
+        PositionNoteEditor();
+        input.Focus();
+    }
+
+    private void PositionNoteEditor()
+    {
+        if (_noteEdit is not { } edit)
+            return;
+
+        Rect bounds = Board.GetNoteScreenBounds(edit.Note);
+        double width = Math.Min(Board.Bounds.Width, Math.Max(200, bounds.Width));
+        double height = Math.Min(Board.Bounds.Height, Math.Max(90, bounds.Height));
+        edit.Input.Margin = new Thickness(
+            Math.Clamp(bounds.X, 0, Board.Bounds.Width - width),
+            Math.Clamp(bounds.Y, 0, Board.Bounds.Height - height), 0, 0);
+        edit.Input.Width = width;
+        edit.Input.Height = height;
+        edit.Input.FontSize = Math.Clamp(14 * bounds.Width / edit.Note.Size.Width, 13, 30);
+    }
+
+    private void OnNoteEditorKeyDown(object? sender, KeyEventArgs e)
+    {
+        bool cancel = e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None;
+        bool apply = e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.Control;
+        if (!cancel && !apply)
+            return;
+
+        e.Handled = true;
+        FinishNoteEdit(apply);
+        Board.Focus();
+    }
+
+    private void FinishNoteEdit(bool apply)
+    {
+        if (_noteEdit is not { } edit)
+            return;
+
+        _noteEdit = null;
+        string text = edit.Input.Text ?? string.Empty;
+        BoardSurface.Children.Remove(edit.Input);
+
+        if (!apply)
+            return;
+
+        if (edit.IsNew)
         {
-            Title = title,
-            Width = 480,
-            Height = 320,
-            MinWidth = 340,
-            MinHeight = 220,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new DockPanel
-            {
-                Margin = new Thickness(16),
-                Children = { buttons, input }
-            }
-        };
-        dialog.Opened += (_, _) => input.Focus();
-        apply.Click += (_, _) => dialog.Close(input.Text ?? string.Empty);
-        cancel.Click += (_, _) => dialog.Close(null);
-        return dialog.ShowDialog<string?>(this);
+            edit.Note.Text = text;
+            Board.AddNote(edit.Note);
+        }
+        else
+        {
+            Board.EditNote(edit.Note, text);
+        }
     }
 
     private void OnDeleteSelection(object? sender, RoutedEventArgs e) => Board.DeleteSelection();
@@ -170,6 +212,8 @@ public partial class MainWindow : Window
         if (e.Cancel || _closeConfirmed)
             return;
 
+        FinishNoteEdit(apply: true);
+
         if (_fileActionRunning || Board.IsInteracting || IsDirty)
             e.Cancel = true;
 
@@ -190,6 +234,7 @@ public partial class MainWindow : Window
         if (_fileActionRunning || Board.IsInteracting)
             return;
 
+        FinishNoteEdit(apply: true);
         _fileActionRunning = true;
         Editor.IsEnabled = false;
         try
