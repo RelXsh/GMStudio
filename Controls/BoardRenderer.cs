@@ -21,6 +21,15 @@ internal sealed class BoardRenderer(Camera2D camera)
         var viewport = new Rect(_camera.ViewportSize);
         context.FillRectangle(BackgroundBrush, viewport);
         DrawGrid(context);
+        foreach (var obj in objects)
+        {
+            if (obj is StageObject stage)
+            {
+                Rect bounds = BoardGeometry.GetScreenBounds(_camera, stage);
+                if (bounds.Intersects(viewport))
+                    DrawStage(context, stage, bounds);
+            }
+        }
         DrawObjects(context, objects, viewport);
         DrawSelection(context, selection);
         if (marquee is { } area)
@@ -41,6 +50,9 @@ internal sealed class BoardRenderer(Camera2D camera)
     {
         foreach (var obj in objects)
         {
+            if (obj is StageObject)
+                continue;
+
             Rect bounds = BoardGeometry.GetScreenBounds(_camera, obj);
             if (!bounds.Intersects(viewport))
                 continue;
@@ -57,6 +69,33 @@ internal sealed class BoardRenderer(Camera2D camera)
                 DrawEnemyStatBlock(context, enemy, bounds);
             else
                 context.DrawRectangle(Brushes.SlateBlue, null, bounds);
+        }
+    }
+
+    private void DrawStage(DrawingContext context, StageObject stage, Rect bounds)
+    {
+        Color color = Color.FromUInt32(stage.Style.Color);
+        var fill = new SolidColorBrush(Color.FromArgb(34, color.R, color.G, color.B));
+        var headerFill = new SolidColorBrush(Color.FromArgb(192, color.R, color.G, color.B));
+        var border = new Pen(new SolidColorBrush(Color.FromArgb(255, color.R, color.G, color.B)), 2);
+        context.DrawRectangle(fill, border, bounds);
+        Rect header = BoardGeometry.GetScreenBounds(_camera, stage.HeaderBounds);
+        context.DrawRectangle(headerFill, null, header);
+
+        double scale = _camera.Zoom;
+        using var clip = context.PushClip(header);
+        double badgeWidth = stage.Style.Hotkey.HasValue ? 36 * scale : 0;
+        IBrush titleBrush = color.R * 299 + color.G * 587 + color.B * 114 >= 160_000
+            ? Brushes.Black : Brushes.White;
+        DrawWidgetText(context, stage.Style.Title,
+            new Rect(header.X + 9 * scale, header.Y + 7 * scale, header.Width - 18 * scale - badgeWidth,
+                header.Height - 7 * scale), 15 * scale, foreground: titleBrush);
+        if (stage.Style.Hotkey is int number)
+        {
+            var badge = new Rect(header.Right - 33 * scale, header.Y + 5 * scale, 25 * scale, 24 * scale);
+            context.DrawRectangle(TrackerBackground, null, badge, 3 * scale, 3 * scale);
+            DrawWidgetText(context, number.ToString(), badge.Deflate(new Thickness(2 * scale)),
+                14 * scale, TextAlignment.Center);
         }
     }
 
@@ -190,9 +229,9 @@ internal sealed class BoardRenderer(Camera2D camera)
     }
 
     private static void DrawWidgetText(DrawingContext context, string text, Rect bounds, double fontSize,
-        TextAlignment alignment = TextAlignment.Left)
+        TextAlignment alignment = TextAlignment.Left, IBrush? foreground = null)
     {
-        using var layout = new TextLayout(text, Typeface.Default, fontSize, Brushes.White,
+        using var layout = new TextLayout(text, Typeface.Default, fontSize, foreground ?? Brushes.White,
             textAlignment: alignment, textTrimming: TextTrimming.CharacterEllipsis,
             maxWidth: bounds.Width, maxHeight: bounds.Height, maxLines: 1);
         layout.Draw(context, bounds.Position);

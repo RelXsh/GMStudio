@@ -39,6 +39,60 @@ internal sealed class BoardEditor
 
     internal BoardDocument CaptureDocument() => BoardDocument.Capture(_scene.Objects, Camera);
 
+    internal BoardDocument CaptureSelection()
+    {
+        var selected = _selection.ToHashSet();
+        return BoardDocument.Capture(_scene.Objects.Where(selected.Contains), Camera);
+    }
+
+    internal void DuplicateSelection() => InsertCopies(CaptureSelection(), centerInView: false);
+
+    internal void PasteWidgets(BoardDocument copiedWidgets) => InsertCopies(copiedWidgets, centerInView: true);
+
+    private void InsertCopies(BoardDocument snapshot, bool centerInView)
+    {
+        var copies = snapshot.CreateObjects(assignNewIds: true);
+        if (copies.Count == 0)
+            return;
+
+        var hotkeys = _scene.Objects.OfType<StageObject>().Select(stage => stage.Style.Hotkey).ToHashSet();
+        foreach (var stage in copies.OfType<StageObject>())
+        {
+            if (stage.Style.Hotkey is int number && !hotkeys.Add(number))
+                stage.Style = stage.Style with { Hotkey = null };
+        }
+
+        var step = new Vector(24, 24) / Camera.Zoom;
+        Vector offset = step;
+        if (centerInView)
+        {
+            Rect bounds = copies.Aggregate(copies[0].Bounds, (area, copy) => area.Union(copy.Bounds));
+            offset = Camera.Position - bounds.Center;
+        }
+
+        var occupied = _scene.Objects.Select(obj => obj.Position).ToHashSet();
+        while (occupied.Contains(copies[0].Position + offset))
+            offset += step;
+        foreach (var copy in copies)
+            copy.Position += offset;
+
+        var previousSelection = _selection;
+        int insertionIndex = _scene.Objects.Count;
+        void Insert()
+        {
+            _scene.Objects.InsertRange(insertionIndex, copies);
+            SetSelection(copies.ToArray());
+        }
+
+        Insert();
+        RecordEdit(new BoardEdit(() =>
+        {
+            foreach (var copy in copies)
+                _scene.Objects.Remove(copy);
+            SetSelection(previousSelection);
+        }, Insert));
+    }
+
     internal void ReplaceDocument(BoardDocument document)
     {
         var objects = document.CreateObjects();
@@ -50,7 +104,7 @@ internal sealed class BoardEditor
         Select(null);
     }
 
-    internal BoardObject? HitTest(Point worldPoint) => _scene.HitTest(worldPoint);
+    internal BoardObject? HitTest(Point worldPoint) => _scene.HitTest(worldPoint, 4 / Camera.Zoom);
 
     internal void SelectAt(Point worldPoint) => Select(HitTest(worldPoint));
 
@@ -81,7 +135,8 @@ internal sealed class BoardEditor
     internal void SelectWithin(Rect? area, bool additive)
     {
         var matches = area is { } bounds
-            ? _scene.Objects.Where(obj => IsGroupMember(obj) && bounds.Intersects(obj.Bounds)).ToArray()
+            ? _scene.Objects.Where(obj => IsGroupMember(obj) && (obj is StageObject
+                ? bounds.Contains(obj.Bounds) : bounds.Intersects(obj.Bounds))).ToArray()
             : [];
         if (additive && matches.Length == 0)
             return;
@@ -93,6 +148,9 @@ internal sealed class BoardEditor
 
     internal void AddObject(BoardObject obj, Point center)
     {
+        if (obj is StageObject stage && stage.Style.Hotkey is int number && !IsStageHotkeyAvailable(number, stage))
+            stage.Style = stage.Style with { Hotkey = null };
+
         obj.Position = center - new Vector(obj.Size.Width / 2, obj.Size.Height / 2);
         int index = _scene.Objects.Count;
         InsertObject(obj, index);
@@ -159,6 +217,26 @@ internal sealed class BoardEditor
         RecordEdit(new BoardEdit(() => enemy.State = before, () => enemy.State = state));
     }
 
+    internal StageObject? FindStage(int number) =>
+        _scene.Objects.OfType<StageObject>().FirstOrDefault(stage => stage.Style.Hotkey == number);
+
+    internal bool IsStageHotkeyAvailable(int number, StageObject? stage) =>
+        number is >= 1 and <= 9 && (FindStage(number) is not { } assigned || assigned == stage);
+
+    internal void EditStage(StageObject stage, StageStyle style)
+    {
+        if (!_scene.Objects.Contains(stage) || stage.Style == style
+            || (style.Hotkey is int number && !IsStageHotkeyAvailable(number, stage)))
+            return;
+
+        var before = stage.Style;
+        stage.Style = style;
+        RecordEdit(new BoardEdit(() => stage.Style = before, () => stage.Style = style));
+    }
+
+    internal ObjectTransform[] BeginStageDrag(StageObject stage) =>
+        CaptureTransforms(_selection.Concat(_scene.Objects.Where(obj => stage.Bounds.Contains(obj.Bounds))));
+
     internal void ToggleImageLock(ImageObject image)
     {
         if (!_scene.Objects.Contains(image))
@@ -172,16 +250,18 @@ internal sealed class BoardEditor
     internal int BringToFront(BoardObject obj)
     {
         int previousIndex = _scene.Objects.IndexOf(obj);
-        MoveObject(obj, _scene.Objects.Count - 1);
+        if (obj is not StageObject)
+            MoveObject(obj, _scene.Objects.Count - 1);
         return previousIndex;
     }
 
     internal ObjectTransform[] BeginSelectionTransform()
     {
         var before = CaptureTransforms(_selection);
-        foreach (var item in before)
-            _scene.Objects.Remove(item.Object);
-        _scene.Objects.AddRange(before.Select(item => item.Object));
+        var regular = before.Select(item => item.Object).Where(obj => obj is not StageObject).ToArray();
+        foreach (var obj in regular)
+            _scene.Objects.Remove(obj);
+        _scene.Objects.AddRange(regular);
         return before;
     }
 

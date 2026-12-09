@@ -7,12 +7,18 @@ public class BoardScene
 {
     public List<BoardObject> Objects { get; } = new();
 
-    public BoardObject? HitTest(Point worldPoint)
+    public BoardObject? HitTest(Point worldPoint, double stageBorderTolerance = 4)
     {
         for (int i = Objects.Count - 1; i >= 0; i--)
         {
-            if (Objects[i].Bounds.Contains(worldPoint))
+            if (Objects[i] is not StageObject && Objects[i].Bounds.Contains(worldPoint))
                 return Objects[i];
+        }
+
+        for (int i = Objects.Count - 1; i >= 0; i--)
+        {
+            if (Objects[i] is StageObject stage && stage.HitBorderOrHeader(worldPoint, stageBorderTolerance))
+                return stage;
         }
 
         return null;

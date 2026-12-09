@@ -1,11 +1,17 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Media;
 using GMStudio.Core;
 using GMStudio.Models;
 using GMStudio.Models.Board;
 using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace GMStudio.Controls;
 
@@ -18,8 +24,13 @@ public class BoardViewport : Control
 
     private BoardObject? SelectedObject => _editor.Selection;
     private readonly BoardInteraction _interaction;
+    private readonly StageNavigation _stageNavigation;
     private IPointer? _activePointer;
+    private readonly SemaphoreSlim _clipboardCommands = new(1);
+    private int _documentGeneration;
 
+    private static readonly DataFormat<byte[]> WidgetClipboardFormat =
+        DataFormat.CreateBytesApplicationFormat("GMStudio.Widgets");
     private static readonly Cursor HorizontalResizeCursor = new(StandardCursorType.SizeWestEast);
     private static readonly Cursor VerticalResizeCursor = new(StandardCursorType.SizeNorthSouth);
     private static readonly Cursor NorthwestResizeCursor = new(StandardCursorType.TopLeftCorner);
@@ -33,14 +44,29 @@ public class BoardViewport : Control
     internal event Action? BoardPressStarting;
     internal event Action<InitiativeTrackerObject>? EditInitiativeRequested;
     internal event Action<EnemyStatBlockObject>? EditEnemyRequested;
+    internal event Action<StageObject>? EditStageRequested;
+    internal event Action<string>? ClipboardFailed;
     internal bool IsInteracting => _interaction.Mode != InteractionMode.Idle;
-    internal (object? Edit, Point Position, double Zoom) DocumentState => _editor.DocumentState;
+    internal (object? Edit, Point Position, double Zoom) DocumentState
+    {
+        get
+        {
+            var (position, zoom) = _stageNavigation.PersistentView;
+            return (_editor.DocumentState.Edit, position, zoom);
+        }
+    }
 
-    internal BoardDocument CaptureDocument() => _editor.CaptureDocument();
+    internal BoardDocument CaptureDocument()
+    {
+        var (position, zoom) = _stageNavigation.PersistentView;
+        return _editor.CaptureDocument() with { Camera = new BoardCamera(position.X, position.Y, zoom) };
+    }
 
     internal void ReplaceDocument(BoardDocument document)
     {
+        ResetStageNavigation();
         _editor.ReplaceDocument(document);
+        _documentGeneration++;
         SetResizeCursor(ResizeHandle.None);
         InvalidateVisual();
     }
@@ -52,9 +78,11 @@ public class BoardViewport : Control
     {
         _renderer = new BoardRenderer(Camera);
         _interaction = new BoardInteraction(_editor);
+        _stageNavigation = new StageNavigation(_editor);
         _interaction.EditNoteRequested += note => EditNoteRequested?.Invoke(note);
         _interaction.EditInitiativeRequested += tracker => EditInitiativeRequested?.Invoke(tracker);
         _interaction.EditEnemyRequested += enemy => EditEnemyRequested?.Invoke(enemy);
+        _interaction.EditStageRequested += stage => EditStageRequested?.Invoke(stage);
         ClipToBounds = true;
         Focusable = true;
         _editor.SelectionChanged += (_, _) =>
@@ -88,7 +116,7 @@ public class BoardViewport : Control
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
-        if (IsInteracting)
+        if (IsInteracting || _stageNavigation.IsPeeking)
             return;
 
         Camera.ViewportSize = Bounds.Size;
@@ -102,7 +130,8 @@ public class BoardViewport : Control
         if (!middleButton)
             Focus();
 
-        _interaction.Press(point.Position, middleButton, e.ClickCount, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+        _interaction.Press(point.Position, middleButton, e.ClickCount, e.KeyModifiers.HasFlag(KeyModifiers.Shift),
+            e.KeyModifiers.HasFlag(KeyModifiers.Alt));
         SetResizeCursor(_interaction.GetResizeCursor(point.Position));
         if (IsInteracting)
         {
@@ -173,6 +202,43 @@ public class BoardViewport : Control
     }
 
     public void AddRectangle() => AddObject(new RectangleObject());
+
+    internal void AddStage(StageStyle style) => AddObject(new StageObject { Style = style });
+
+    internal void EditStage(StageObject stage, StageStyle style)
+    {
+        if (!IsInteracting)
+            _editor.EditStage(stage, style);
+    }
+
+    internal bool IsStageHotkeyAvailable(int number, StageObject? stage) => _editor.IsStageHotkeyAvailable(number, stage);
+
+    internal bool NavigateToStage(int number, bool peek)
+    {
+        if (IsInteracting)
+            return false;
+
+        Camera.ViewportSize = Bounds.Size;
+        if (!_stageNavigation.Press(number, peek))
+            return false;
+
+        SetResizeCursor(ResizeHandle.None);
+        InvalidateVisual();
+        return true;
+    }
+
+    internal bool ReleaseStageNumber(int number) => RefreshAfterPeek(_stageNavigation.Release(number));
+
+    internal bool ReleaseStageShift() => RefreshAfterPeek(_stageNavigation.EndPeek());
+
+    internal void ResetStageNavigation() => RefreshAfterPeek(_stageNavigation.Reset());
+
+    private bool RefreshAfterPeek(bool restored)
+    {
+        if (restored)
+            InvalidateVisual();
+        return restored;
+    }
 
     internal void AddDiceTray() => AddObject(new DiceTrayObject());
 
@@ -246,14 +312,22 @@ public class BoardViewport : Control
         return true;
     }
 
-    protected override void OnKeyDown(KeyEventArgs e)
+    protected override async void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
 
-        if (IsInteracting || e.Handled)
+        if (IsInteracting || _stageNavigation.IsPeeking || e.Handled)
             return;
 
-        if (e.Key == Key.L && e.KeyModifiers == KeyModifiers.None && SelectedObject is ImageObject image)
+        if (e.KeyModifiers == KeyModifiers.Control && e.Key is Key.C or Key.V or Key.D)
+        {
+            if (e.Key != Key.V && !HasSelection)
+                return;
+
+            e.Handled = true;
+            await RunClipboardCommandAsync(e.Key);
+        }
+        else if (e.Key == Key.L && e.KeyModifiers == KeyModifiers.None && SelectedObject is ImageObject image)
         {
             _editor.ToggleImageLock(image);
             SetResizeCursor(ResizeHandle.None);
@@ -263,6 +337,11 @@ public class BoardViewport : Control
         {
             e.Handled = true;
             EditNoteRequested?.Invoke(note);
+        }
+        else if (e.Key == Key.F2 && e.KeyModifiers == KeyModifiers.None && SelectedObject is StageObject stage)
+        {
+            e.Handled = true;
+            EditStageRequested?.Invoke(stage);
         }
         else if (e.Key == Key.Delete && e.KeyModifiers == KeyModifiers.None)
             e.Handled = DeleteSelection();
@@ -281,6 +360,52 @@ public class BoardViewport : Control
         }
     }
 
+    private async Task RunClipboardCommandAsync(Key key)
+    {
+        int generation = _documentGeneration;
+        var topLevel = TopLevel.GetTopLevel(this);
+        await _clipboardCommands.WaitAsync();
+        try
+        {
+            if (generation != _documentGeneration || IsInteracting)
+                return;
+
+            if (key == Key.D)
+            {
+                _editor.DuplicateSelection();
+                SetResizeCursor(ResizeHandle.None);
+            }
+            else if (topLevel?.Clipboard is { } clipboard)
+            {
+                if (key == Key.C && HasSelection)
+                {
+                    var snapshot = _editor.CaptureSelection();
+                    await clipboard.SetValueAsync(WidgetClipboardFormat, snapshot.ToClipboardData());
+                    await clipboard.FlushAsync();
+                }
+                else if (key == Key.V)
+                {
+                    var data = await clipboard.TryGetValueAsync(WidgetClipboardFormat);
+                    if (data != null && generation == _documentGeneration && !IsInteracting
+                        && TopLevel.GetTopLevel(this) == topLevel)
+                    {
+                        _editor.PasteWidgets(BoardDocument.FromClipboardData(data));
+                        SetResizeCursor(ResizeHandle.None);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException
+                                      or ExternalException or JsonException or NotSupportedException)
+        {
+            ClipboardFailed?.Invoke(ex.Message);
+        }
+        finally
+        {
+            _clipboardCommands.Release();
+        }
+    }
+
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);
@@ -291,6 +416,11 @@ public class BoardViewport : Control
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
         base.OnPointerWheelChanged(e);
+        if (_stageNavigation.IsPeeking)
+        {
+            e.Handled = true;
+            return;
+        }
 
         Camera.ViewportSize = Bounds.Size;
         Point current = e.GetPosition(this);

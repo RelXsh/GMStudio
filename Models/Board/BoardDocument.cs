@@ -14,6 +14,7 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
 {
     private const int OriginalVersion = 1;
     private const int ScaledWidgetsVersion = 2;
+    private const int StagesVersion = 3;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -23,41 +24,55 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
 
     internal static BoardDocument Empty { get; } = new(OriginalVersion, new BoardCamera(0, 0, 1), []);
 
-    internal static BoardDocument Capture(List<BoardObject> objects, Camera2D camera) =>
-        new(objects.Exists(obj => obj.LayoutScale != 1) ? ScaledWidgetsVersion : OriginalVersion,
-            new BoardCamera(camera.Position.X, camera.Position.Y, camera.Zoom),
-            objects.ConvertAll(obj => (obj switch
-            {
-                RectangleObject => new BoardItem(obj.Id, "rectangle", obj.Position.X, obj.Position.Y,
-                    obj.Size.Width, obj.Size.Height),
-                TextNoteObject note => new BoardItem(note.Id, "textNote", note.Position.X, note.Position.Y,
-                    note.Size.Width, note.Size.Height, note.Text),
-                ImageObject image => new BoardItem(image.Id, "image", image.Position.X, image.Position.Y,
-                    image.Size.Width, image.Size.Height, ImageData: image.Data, IsLocked: image.IsLocked),
-                InitiativeTrackerObject tracker => new BoardItem(tracker.Id, "initiativeTracker", tracker.Position.X,
-                    tracker.Position.Y, tracker.Size.Width, tracker.Size.Height, Tracker: tracker.State),
-                DiceTrayObject tray => new BoardItem(tray.Id, "diceTray", tray.Position.X, tray.Position.Y,
-                    tray.Size.Width, tray.Size.Height),
-                EnemyStatBlockObject enemy => new BoardItem(enemy.Id, "enemyStatBlock", enemy.Position.X,
-                    enemy.Position.Y, enemy.Size.Width, enemy.Size.Height,
-                    Enemy: new SavedEnemy(enemy.State.Name, enemy.State.Portrait?.Data, enemy.State.Properties)),
-                _ => throw new InvalidDataException("The board contains an unsupported object type.")
-            }) with { LayoutScale = obj.LayoutScale }).ToArray());
+    internal static BoardDocument Capture(IEnumerable<BoardObject> objects, Camera2D camera)
+    {
+        var items = objects.Select(obj => (obj switch
+        {
+            RectangleObject => new BoardItem(obj.Id, "rectangle", obj.Position.X, obj.Position.Y,
+                obj.Size.Width, obj.Size.Height),
+            TextNoteObject note => new BoardItem(note.Id, "textNote", note.Position.X, note.Position.Y,
+                note.Size.Width, note.Size.Height, note.Text),
+            ImageObject image => new BoardItem(image.Id, "image", image.Position.X, image.Position.Y,
+                image.Size.Width, image.Size.Height, ImageData: image.Data, IsLocked: image.IsLocked),
+            InitiativeTrackerObject tracker => new BoardItem(tracker.Id, "initiativeTracker", tracker.Position.X,
+                tracker.Position.Y, tracker.Size.Width, tracker.Size.Height, Tracker: tracker.State),
+            DiceTrayObject tray => new BoardItem(tray.Id, "diceTray", tray.Position.X, tray.Position.Y,
+                tray.Size.Width, tray.Size.Height),
+            EnemyStatBlockObject enemy => new BoardItem(enemy.Id, "enemyStatBlock", enemy.Position.X,
+                enemy.Position.Y, enemy.Size.Width, enemy.Size.Height,
+                Enemy: new SavedEnemy(enemy.State.Name, enemy.State.Portrait?.Data, enemy.State.Properties)),
+            StageObject stage => new BoardItem(stage.Id, "stage", stage.Position.X, stage.Position.Y,
+                stage.Size.Width, stage.Size.Height, Stage: stage.Style),
+            _ => throw new InvalidDataException("The board contains an unsupported object type.")
+        }) with { LayoutScale = obj.LayoutScale }).ToArray();
+        int version = items.Any(item => item.Stage != null) ? StagesVersion
+            : items.Any(item => item.LayoutScale != 1) ? ScaledWidgetsVersion : OriginalVersion;
+        return new BoardDocument(version,
+            new BoardCamera(camera.Position.X, camera.Position.Y, camera.Zoom), items);
+    }
 
-    internal List<BoardObject> CreateObjects()
+    internal byte[] ToClipboardData() => JsonSerializer.SerializeToUtf8Bytes(this, JsonOptions);
+
+    internal static BoardDocument FromClipboardData(byte[] data) =>
+        JsonSerializer.Deserialize<BoardDocument>(data, JsonOptions)
+        ?? throw new InvalidDataException("The clipboard does not contain any GMStudio widget data.");
+
+    internal List<BoardObject> CreateObjects(bool assignNewIds = false)
     {
         Validate();
         var objects = new List<BoardObject>(Objects.Length);
         foreach (var item in Objects)
         {
+            Guid id = assignNewIds ? Guid.NewGuid() : item.Id;
             BoardObject obj = item.Type switch
             {
-                "rectangle" => new RectangleObject { Id = item.Id },
-                "textNote" => new TextNoteObject { Id = item.Id, Text = item.Text! },
-                "image" => new ImageObject(item.ImageData!) { Id = item.Id, IsLocked = item.IsLocked },
-                "initiativeTracker" => new InitiativeTrackerObject { Id = item.Id, State = item.Tracker! },
-                "diceTray" => new DiceTrayObject { Id = item.Id },
-                "enemyStatBlock" => new EnemyStatBlockObject { Id = item.Id, State = item.Enemy!.CreateState() },
+                "rectangle" => new RectangleObject { Id = id },
+                "textNote" => new TextNoteObject { Id = id, Text = item.Text! },
+                "image" => new ImageObject(item.ImageData!) { Id = id, IsLocked = item.IsLocked },
+                "initiativeTracker" => new InitiativeTrackerObject { Id = id, State = item.Tracker! },
+                "diceTray" => new DiceTrayObject { Id = id },
+                "enemyStatBlock" => new EnemyStatBlockObject { Id = id, State = item.Enemy!.CreateState() },
+                "stage" => new StageObject { Id = id, Style = item.Stage! },
                 _ => throw new InvalidDataException($"Unsupported board object type ({item.Type}).")
             };
             obj.Position = new Point(item.X, item.Y);
@@ -103,7 +118,7 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
 
     private void Validate()
     {
-        if (Version is not (OriginalVersion or ScaledWidgetsVersion))
+        if (Version is not (OriginalVersion or ScaledWidgetsVersion or StagesVersion))
             throw new InvalidDataException($"Unsupported board file version ({Version}).");
         if (Camera == null || !ValidCoordinate(Camera.X) || !ValidCoordinate(Camera.Y)
             || !double.IsFinite(Camera.Zoom) || Camera.Zoom is < 0.1 or > 5)
@@ -112,6 +127,7 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
             throw new InvalidDataException("The board has no object list.");
 
         var ids = new HashSet<Guid>();
+        var stageHotkeys = new HashSet<int>();
         foreach (var item in Objects)
         {
             if (item == null || item.Id == Guid.Empty || !ids.Add(item.Id)
@@ -135,7 +151,12 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
             if (item.Type == "enemyStatBlock" && (item.Enemy?.IsValid() != true
                 || !item.FitsLayout(EnemyStatBlockObject.MinimumWidth, EnemyStatBlockObject.MinimumHeight)))
                 throw new InvalidDataException("An enemy stat block contains invalid data.");
-            if (item.Type is not ("rectangle" or "textNote" or "image" or "initiativeTracker" or "diceTray" or "enemyStatBlock"))
+            if (item.Type == "stage" && (Version < StagesVersion || item.Stage is not { } stage
+                || string.IsNullOrWhiteSpace(stage.Title) || item.LayoutScale != 1
+                || !item.FitsLayout(StageObject.MinimumWidth, StageObject.MinimumHeight)
+                || (stage.Hotkey is int number && (number is < 1 or > 9 || !stageHotkeys.Add(number)))))
+                throw new InvalidDataException("A stage has invalid data or a duplicate navigation number.");
+            if (item.Type is not ("rectangle" or "textNote" or "image" or "initiativeTracker" or "diceTray" or "enemyStatBlock" or "stage"))
                 throw new InvalidDataException($"Unsupported board object type ({item.Type}).");
         }
     }
@@ -147,7 +168,7 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
 internal sealed record BoardCamera(double X, double Y, double Zoom);
 internal sealed record BoardItem(Guid Id, string Type, double X, double Y, double Width, double Height,
     string? Text = null, byte[]? ImageData = null, bool IsLocked = false, InitiativeState? Tracker = null,
-    SavedEnemy? Enemy = null, double LayoutScale = 1)
+    SavedEnemy? Enemy = null, double LayoutScale = 1, StageStyle? Stage = null)
 {
     internal bool FitsLayout(double width, double height) =>
         Width / LayoutScale + 1e-8 >= width && Height / LayoutScale + 1e-8 >= height;

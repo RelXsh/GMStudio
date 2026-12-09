@@ -16,6 +16,8 @@ await CheckDiceTray();
 CheckEnemyStatBlock();
 CheckMarkdownNotes();
 await CheckGroupTransforms();
+CheckWidgetClipboard();
+await CheckStages();
 Console.WriteLine("All BoardEditor and BoardInteraction checks passed.");
 
 static void CheckGestureAndSavedState()
@@ -366,6 +368,148 @@ static async System.Threading.Tasks.Task CheckGroupTransforms()
         interaction.Release(topLeft - new Vector(sizeBefore.Width, sizeBefore.Height));
         Require(single.LayoutScale == 1 && single.Bounds.BottomRight == sizeBefore.BottomRight
             && single.Size.Width == sizeBefore.Width * 2, "Shift on a single corner applies universal scaling.");
+    }
+    finally
+    {
+        File.Delete(path);
+    }
+}
+
+static void CheckWidgetClipboard()
+{
+    var editor = new BoardEditor();
+    var note = new TextNoteObject { Text = "# Goblin camp", LayoutScale = 0.5 };
+    var tray = new DiceTrayObject();
+    editor.AddObject(note, new Point(-160, 10));
+    editor.AddObject(tray, new Point(180, 90));
+    tray.Roll(3);
+    editor.ToggleSelection(note);
+    var startState = editor.DocumentState;
+    var payload = editor.CaptureSelection().ToClipboardData();
+    Require(editor.DocumentState == startState, "Copying should not change history.");
+
+    editor.DuplicateSelection();
+    var duplicateNote = (TextNoteObject)editor.Objects[2];
+    var duplicateTray = (DiceTrayObject)editor.Objects[3];
+    Require(duplicateNote.Id != note.Id && duplicateTray.Id != tray.Id && duplicateNote.Text == note.Text
+        && duplicateNote.LayoutScale == note.LayoutScale && duplicateTray.LastRoll == null,
+        "Duplicates get fresh widget identities and persistent content only.");
+    Require(duplicateNote.Position == note.Position + new Vector(24, 24)
+        && duplicateTray.Position == tray.Position + new Vector(24, 24)
+        && editor.SelectedObjects.SequenceEqual(new BoardObject[] { duplicateNote, duplicateTray }),
+        "Duplicating preserves layout and stacking and selects the copies.");
+    Require(editor.Undo() && editor.Objects.Count == 2 && editor.SelectedObjects.Contains(note)
+        && editor.DocumentState == startState, "One undo removes the entire duplicated group.");
+    Require(editor.Redo() && editor.Objects[2] == duplicateNote, "Redo restores the same copies.");
+
+    var otherBoard = new BoardEditor();
+    otherBoard.Camera.Position = new Point(250, -90);
+    var snapshot = BoardDocument.FromClipboardData(payload);
+    otherBoard.PasteWidgets(snapshot);
+    var pastedNote = (TextNoteObject)otherBoard.Objects[0];
+    var pastedTray = (DiceTrayObject)otherBoard.Objects[1];
+    Require(pastedNote.Id != note.Id && pastedTray.Id != tray.Id && pastedNote.Id != duplicateNote.Id
+        && pastedNote.Text == note.Text && pastedNote.LayoutScale == note.LayoutScale,
+        "Clipboard data round-trips widget types, Markdown and scales with new identities.");
+    Require(pastedTray.Position - pastedNote.Position == tray.Position - note.Position
+        && BoardGeometry.GetSelectionBounds(otherBoard.SelectedObjects).Center == otherBoard.Camera.Position,
+        "Paste centers the group in the destination view without changing its layout.");
+
+    otherBoard.PasteWidgets(snapshot);
+    Require(otherBoard.Objects[2].Position == pastedNote.Position + new Vector(24, 24)
+        && otherBoard.Objects[3].Id != pastedTray.Id && otherBoard.Undo() && otherBoard.Objects.Count == 2,
+        "Repeated paste offsets a fresh group and remains a single undo step.");
+    otherBoard.EditNote(pastedNote, "Independent");
+    Require(note.Text == "# Goblin camp", "Editing a copy does not change the original.");
+}
+
+static async System.Threading.Tasks.Task CheckStages()
+{
+    var editor = new BoardEditor();
+    editor.Camera.ViewportSize = new Size(800, 600);
+    var interaction = new BoardInteraction(editor);
+    Point Screen(Point world) => editor.Camera.WorldToScreen(world);
+    var inside = new RectangleObject { Size = new Size(40, 30) };
+    var partial = new RectangleObject { Size = new Size(100, 50) };
+    var headerCover = new RectangleObject { Size = new Size(60, 20) };
+    editor.AddObject(inside, new Point(20, 20));
+    editor.AddObject(partial, new Point(255, 40));
+    editor.AddObject(headerCover, new Point(-160, -155));
+    var stage = new StageObject { Style = new StageStyle("Goblin cave", 0xFF6778AB, 3) };
+    editor.AddObject(stage, new Point(0, 0));
+    var originalStage = stage.Bounds;
+    var originalInside = inside.Bounds;
+    var originalPartial = partial.Bounds;
+
+    Require(editor.HitTest(headerCover.Bounds.Center) == headerCover, "Widgets hit before the stage regardless of list order.");
+    Require(editor.HitTest(new Point(-230, 0)) == null && editor.HitTest(new Point(-270, 0)) == stage,
+        "A stage interior acts like canvas while its border remains selectable.");
+    interaction.Press(Screen(new Point(-235, -60)), false, 1);
+    interaction.Release(Screen(new Point(80, 90)));
+    Require(editor.Selection == inside, "A marquee can start inside a stage without selecting the backdrop.");
+
+    Point header = new(-70, -155);
+    var delta = new Vector(50, 25);
+    interaction.Press(Screen(header), false, 1);
+    interaction.Move(Screen(header) + delta / 2);
+    interaction.Release(Screen(header) + delta);
+    Require(stage.Position == originalStage.Position + delta && inside.Position == originalInside.Position + delta
+        && partial.Bounds == originalPartial, "A header drag moves the stage and only its fully enclosed objects.");
+    Require(editor.Undo() && stage.Bounds == originalStage && inside.Bounds == originalInside,
+        "One undo restores the stage and its contents together.");
+    Require(editor.Redo() && stage.Position == originalStage.Position + delta, "Redo restores the entire stage drag.");
+    Require(editor.Undo(), "Restore the original stage before testing Alt.");
+
+    interaction.Press(Screen(header), false, 1, moveStageOnly: true);
+    interaction.Release(Screen(header) + delta);
+    Require(stage.Position == originalStage.Position + delta && inside.Bounds == originalInside,
+        "Alt-drag moves only the stage.");
+    Require(editor.Undo(), "Undo the Alt-drag.");
+    var corner = Screen(stage.Bounds.BottomRight);
+    interaction.Press(corner, false, 1);
+    interaction.Release(corner + new Vector(40, 30));
+    Require(stage.Size == new Size(originalStage.Width + 40, originalStage.Height + 30)
+        && inside.Bounds == originalInside && partial.Bounds == originalPartial, "Resizing a stage only changes its boundary.");
+
+    var navigation = new StageNavigation(editor);
+    editor.Camera.RestoreView(new Point(-50, 90), 0.8);
+    var previous = navigation.PersistentView;
+    var selected = editor.Selection;
+    var marker = editor.DocumentState.Edit;
+    Require(!navigation.Press(9, false) && navigation.PersistentView == previous, "An unassigned number has no effect.");
+    Require(navigation.Press(3, true) && editor.Camera.Position == stage.Bounds.Center
+        && editor.Camera.Zoom == Math.Min(752 / stage.Size.Width, 552 / stage.Size.Height), "Peek fits the stage with padding.");
+    Require(navigation.Press(3, true) && navigation.PersistentView == previous,
+        "A repeating press must not replace the original camera view.");
+    Require(navigation.EndPeek() && navigation.PersistentView == previous && editor.Camera.Zoom == previous.Zoom,
+        "Releasing Shift restores the exact original camera.");
+    Require(navigation.Press(3, false) && editor.Camera.Position == previous.Position,
+        "A still-held number must not become a permanent jump after releasing Shift.");
+    navigation.Release(3);
+    Require(navigation.Press(3, true) && navigation.Release(3) && navigation.PersistentView == previous,
+        "Releasing the number also restores the original camera.");
+    Require(navigation.Press(3, false) && editor.Selection == selected && editor.DocumentState.Edit == marker,
+        "Permanent navigation preserves selection and adds no undo entry.");
+    Require(editor.Camera.Position == stage.Bounds.Center, "Permanent navigation centers the stage.");
+    navigation.Release(3);
+
+    var second = new StageObject();
+    editor.AddObject(second, new Point(900, 0));
+    editor.EditStage(second, new StageStyle("Road", 0xFFFFFFFF, 3));
+    Require(second.Style.Hotkey == null && !editor.IsStageHotkeyAvailable(3, second),
+        "Assignments are unique across all stages.");
+    editor.SelectAt(new Point(-70, -155));
+    editor.DuplicateSelection();
+    Require(editor.Selection is StageObject duplicate && duplicate.Style.Title == stage.Style.Title
+        && duplicate.Style.Hotkey == null, "Duplicating a stage keeps its style and clears a conflicting number.");
+
+    string path = Path.Combine(Path.GetTempPath(), $"gmstudio-stages-{Guid.NewGuid():N}.gmboard");
+    try
+    {
+        await editor.CaptureDocument().WriteAsync(path);
+        editor.ReplaceDocument(await BoardDocument.ReadAsync(path));
+        Require(editor.FindStage(3) is { } restored && restored.Id == stage.Id && restored.Style == stage.Style,
+            "Stage IDs, titles, colors, and navigation numbers survive reopening.");
     }
     finally
     {

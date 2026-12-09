@@ -31,6 +31,7 @@ internal sealed class BoardInteraction(BoardEditor editor)
     internal event Action<TextNoteObject>? EditNoteRequested;
     internal event Action<InitiativeTrackerObject>? EditInitiativeRequested;
     internal event Action<EnemyStatBlockObject>? EditEnemyRequested;
+    internal event Action<StageObject>? EditStageRequested;
 
     internal ResizeHandle GetResizeCursor(Point point) => Mode switch
     {
@@ -39,7 +40,8 @@ internal sealed class BoardInteraction(BoardEditor editor)
         _ => ResizeHandle.None
     };
 
-    internal void Press(Point point, bool middleButton, int clickCount, bool extendSelection = false)
+    internal void Press(Point point, bool middleButton, int clickCount, bool extendSelection = false,
+        bool moveStageOnly = false)
     {
         if (Mode != InteractionMode.Idle)
             return;
@@ -72,7 +74,7 @@ internal sealed class BoardInteraction(BoardEditor editor)
                 return;
             }
 
-            if (!editor.SelectedObjects.Contains(hit))
+            if (!editor.SelectedObjects.Contains(hit) || (moveStageOnly && hit is StageObject))
                 editor.SelectAt(worldPoint);
             _resizeHandle = ResizeHandle.None;
 
@@ -83,9 +85,17 @@ internal sealed class BoardInteraction(BoardEditor editor)
                 Mode = InteractionMode.WidgetPress;
                 return;
             }
+
+            if (hit is StageObject stage && !moveStageOnly && stage.HeaderBounds.Contains(worldPoint))
+            {
+                Mode = InteractionMode.Dragging;
+                _editStartPointer = worldPoint;
+                _groupStart = editor.BeginStageDrag(stage);
+                return;
+            }
         }
 
-        if (editor.SelectedObjects.Count > 1 || scaleFromCorner)
+        if (editor.SelectedObjects.Count > 1 || (scaleFromCorner && SelectedObject is not StageObject))
         {
             Mode = _resizeHandle == ResizeHandle.None ? InteractionMode.Dragging : InteractionMode.Resizing;
             _editStartBounds = BoardGeometry.GetSelectionBounds(editor.SelectedObjects);
@@ -105,6 +115,13 @@ internal sealed class BoardInteraction(BoardEditor editor)
     private WidgetHitZone? HitTestWidget(BoardObject obj, Point point, int clickCount)
     {
         Rect bounds = BoardGeometry.GetScreenBounds(Camera, obj);
+        if (obj is StageObject stage && clickCount == 2)
+        {
+            Rect header = BoardGeometry.GetScreenBounds(Camera, stage.HeaderBounds);
+            if (header.Contains(point))
+                return new WidgetHitZone(header, () => EditStageRequested?.Invoke(stage), BringToFront: false);
+        }
+
         if (obj is EnemyStatBlockObject enemy)
         {
             Rect edit = EnemyStatBlockLayout.EditBounds(bounds, Camera.Zoom * enemy.LayoutScale);
@@ -227,8 +244,11 @@ internal sealed class BoardInteraction(BoardEditor editor)
             fromTop ? _editStartBounds.Bottom : _editStartBounds.Top);
         var diagonal = new Vector(fromLeft ? -_editStartBounds.Width : _editStartBounds.Width,
             fromTop ? -_editStartBounds.Height : _editStartBounds.Height);
-        double minimum = group.Max(item => BoardObject.MinimumLayoutScale / item.Scale);
-        double maximum = group.Min(item => BoardObject.MaximumLayoutScale / item.Scale);
+        double minimum = group.Max(item => item.Object is StageObject
+            ? Math.Min(1, Math.Max(StageObject.MinimumWidth / item.Bounds.Width, StageObject.MinimumHeight / item.Bounds.Height))
+            : BoardObject.MinimumLayoutScale / item.Scale);
+        double maximum = group.Min(item => item.Object is StageObject
+            ? double.PositiveInfinity : BoardObject.MaximumLayoutScale / item.Scale);
         double factor = Math.Clamp(1 + (delta.X * diagonal.X + delta.Y * diagonal.Y)
             / (diagonal.X * diagonal.X + diagonal.Y * diagonal.Y), minimum, maximum);
 
@@ -238,7 +258,8 @@ internal sealed class BoardInteraction(BoardEditor editor)
             Rect bounds = factor == 1 ? original : new Rect(anchor + (original.Position - anchor) * factor,
                 new Size(original.Width * factor, original.Height * factor));
             BoardEditor.PreviewBounds(item.Object, bounds);
-            item.Object.LayoutScale = Math.Clamp(item.Scale * factor, BoardObject.MinimumLayoutScale, BoardObject.MaximumLayoutScale);
+            if (item.Object is not StageObject)
+                item.Object.LayoutScale = Math.Clamp(item.Scale * factor, BoardObject.MinimumLayoutScale, BoardObject.MaximumLayoutScale);
         }
     }
 
@@ -323,6 +344,7 @@ internal sealed class BoardInteraction(BoardEditor editor)
             InitiativeTrackerObject => (InitiativeTrackerObject.MinimumWidth, InitiativeTrackerObject.MinimumHeight),
             DiceTrayObject => (DiceTrayObject.MinimumWidth, DiceTrayObject.MinimumHeight),
             EnemyStatBlockObject => (EnemyStatBlockObject.MinimumWidth, EnemyStatBlockObject.MinimumHeight),
+            StageObject => (StageObject.MinimumWidth, StageObject.MinimumHeight),
             _ => (MinimumObjectSize, MinimumObjectSize)
         };
         minimumWidth *= SelectedObject.LayoutScale;

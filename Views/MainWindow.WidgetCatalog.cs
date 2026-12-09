@@ -26,7 +26,9 @@ public partial class MainWindow
             "Select an image and press L to lock or unlock it"),
         new("initiativeTracker", "Initiative tracker", "combat turn roster", AddInitiativeTrackerAsync),
         new("diceTray", "Dice tray", "roll d4 d6 d8 d10 d12 d20 d100", Immediate(Board.AddDiceTray)),
-        new("enemyStatBlock", "Enemy stat block", "monster portrait properties", AddEnemyAsync)
+        new("enemyStatBlock", "Enemy stat block", "monster portrait properties", AddEnemyAsync),
+        new("stage", "Stage", "region comment section navigation", () => EditStageAsync(null),
+            "Group a region of the board and assign a navigation number")
     ];
 
     private static Func<Task> Immediate(Action create) => () =>

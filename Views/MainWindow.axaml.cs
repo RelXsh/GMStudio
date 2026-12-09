@@ -44,6 +44,11 @@ public partial class MainWindow : Window
         Board.EditNoteRequested += OnEditNote;
         Board.EditInitiativeRequested += OnEditInitiative;
         Board.EditEnemyRequested += OnEditEnemy;
+        Board.EditStageRequested += async stage => await EditStageAsync(stage);
+        AddHandler(InputElement.KeyUpEvent, OnStageKeyUp, RoutingStrategies.Tunnel, handledEventsToo: true);
+        Deactivated += (_, _) => Board.ResetStageNavigation();
+        Board.ClipboardFailed += async message =>
+            await ShowDialogAsync("Clipboard error", message, ("OK", FileChoice.Cancel));
         PopulateWidgetGallery();
         WidgetSearch.TextChanged += (_, _) => FilterWidgets();
         WidgetGallery.AddHandler(InputElement.KeyDownEvent, OnGalleryKeyDown, RoutingStrategies.Tunnel);
@@ -70,6 +75,8 @@ public partial class MainWindow : Window
             OpenGallery();
             e.Handled = true;
         }
+        else if (e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift && StageNumber(e.Key) is int number)
+            e.Handled = Board.NavigateToStage(number, peek: e.KeyModifiers == KeyModifiers.Shift);
     }
 
     private void OpenGallery()

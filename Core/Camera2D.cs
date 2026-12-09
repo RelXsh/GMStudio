@@ -5,6 +5,8 @@ namespace GMStudio.Core;
 
 public class Camera2D
 {
+    internal const double MinimumZoom = 0.1;
+    internal const double MaximumZoom = 5;
     public Point Position { get; set; } = new(0, 0);
     public double Zoom { get; private set; } = 1.0;
     public Size ViewportSize { get; set; }
@@ -34,6 +36,14 @@ public class Camera2D
         Zoom = zoom;
     }
 
+    internal void Fit(Rect bounds, double padding)
+    {
+        double width = Math.Max(1, ViewportSize.Width - 2 * padding);
+        double height = Math.Max(1, ViewportSize.Height - 2 * padding);
+        RestoreView(bounds.Center, Math.Clamp(Math.Min(width / bounds.Width, height / bounds.Height),
+            MinimumZoom, MaximumZoom));
+    }
+
     public void Pan(Vector screenDelta)
     {
         Position -= screenDelta / Zoom;
@@ -43,7 +53,7 @@ public class Camera2D
     {
         Point before = ScreenToWorld(screenPoint);
 
-        Zoom = Math.Clamp(Zoom * factor, 0.1, 5.0);
+        Zoom = Math.Clamp(Zoom * factor, MinimumZoom, MaximumZoom);
 
         Point after = ScreenToWorld(screenPoint);
 
