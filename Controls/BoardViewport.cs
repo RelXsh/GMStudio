@@ -154,7 +154,7 @@ public class BoardViewport : Control
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
-        if (IsInteracting || _stageNavigation.IsPeeking)
+        if (IsInteracting)
             return;
 
         Camera.ViewportSize = Bounds.Size;
@@ -162,6 +162,19 @@ public class BoardViewport : Control
         var kind = point.Properties.PointerUpdateKind;
         if (kind is not (PointerUpdateKind.LeftButtonPressed or PointerUpdateKind.MiddleButtonPressed))
             return;
+
+        if (_stageNavigation.IsPeeking)
+        {
+            if (kind == PointerUpdateKind.LeftButtonPressed && _interaction.PressWidgetDuringPeek(point.Position))
+            {
+                _activePointer = e.Pointer;
+                e.Pointer.Capture(this);
+                UpdateCameraTimer();
+                InvalidateVisual();
+            }
+            e.Handled = true;
+            return;
+        }
 
         InterruptCameraTransition();
         BoardPressStarting?.Invoke();
@@ -192,7 +205,7 @@ public class BoardViewport : Control
         Point current = e.GetPosition(this);
         if (!IsInteracting)
         {
-            SetResizeCursor(_interaction.GetResizeCursor(current));
+            SetResizeCursor(_stageNavigation.IsPeeking ? ResizeHandle.None : _interaction.GetResizeCursor(current));
             return;
         }
 
@@ -220,10 +233,11 @@ public class BoardViewport : Control
         if (e.Pointer.Captured == this)
             e.Pointer.Capture(null);
 
-        SetResizeCursor(new Rect(Bounds.Size).Contains(point.Position)
+        SetResizeCursor(!_stageNavigation.IsPeeking && new Rect(Bounds.Size).Contains(point.Position)
             ? _interaction.GetResizeCursor(point.Position)
             : ResizeHandle.None);
         InvalidateVisual();
+        UpdateCameraTimer();
         e.Handled = true;
         activate?.Invoke();
     }
@@ -236,6 +250,7 @@ public class BoardViewport : Control
 
         _activePointer = null;
         _interaction.EndGesture();
+        UpdateCameraTimer();
         SetResizeCursor(ResizeHandle.None);
         InvalidateVisual();
     }
@@ -283,6 +298,13 @@ public class BoardViewport : Control
     {
         if (restored)
         {
+            if (_interaction.Mode == InteractionMode.WidgetPress && _activePointer is { } pointer)
+            {
+                _activePointer = null;
+                _interaction.EndGesture();
+                if (pointer.Captured == this)
+                    pointer.Capture(null);
+            }
             UpdateCameraTimer();
             InvalidateVisual();
         }
@@ -291,7 +313,7 @@ public class BoardViewport : Control
 
     private void UpdateCameraTimer()
     {
-        if (!_stageNavigation.IsTransitioning)
+        if (!_stageNavigation.IsTransitioning || (_stageNavigation.IsPeeking && IsInteracting))
         {
             _cameraTimer.Stop();
             _cameraClock.Reset();

@@ -21,6 +21,7 @@ await CheckStages();
 await CheckLegacyBoards();
 CheckImageCropGeometry();
 await CheckCounters();
+CheckPeekWidgetControls();
 await CheckAudio();
 Console.WriteLine("All BoardEditor and BoardInteraction checks passed.");
 
@@ -742,6 +743,29 @@ static async System.Threading.Tasks.Task CheckAudio()
         Require(mixer.Snapshot().Count == 0, "Replacing the board removes all players.");
     }
     finally { File.Delete(path); }
+}
+
+static void CheckPeekWidgetControls()
+{
+    var editor = new BoardEditor();
+    editor.Camera.ViewportSize = new Size(800, 600);
+    var counter = new CounterObject();
+    var selected = new RectangleObject();
+    editor.AddObject(counter, new Point(0, 0));
+    editor.AddObject(selected, new Point(300, 180));
+    var interaction = new BoardInteraction(editor);
+    Rect bounds = BoardGeometry.GetScreenBounds(editor.Camera, counter);
+    Point plus = CounterLayout.ActionBounds(bounds, 1, CounterAction.Plus, counter.State.Mode).Center;
+    Require(!interaction.PressWidgetDuringPeek(new Point(bounds.Center.X, bounds.Y + 15)),
+        "A widget body does not start a drag during Peek.");
+    Require(interaction.PressWidgetDuringPeek(plus), "A widget button can be pressed during Peek.");
+    interaction.Release(plus)?.Invoke();
+    Require(counter.State.Current == 1 && editor.Selection == selected && editor.Objects[0] == counter,
+        "Peek activates the control without changing selection or stacking.");
+    Require(interaction.PressWidgetDuringPeek(plus), "The control can be pressed again.");
+    interaction.EndGesture();
+    interaction.Release(plus)?.Invoke();
+    Require(counter.State.Current == 1, "Ending Peek mid-press cancels the gesture.");
 }
 
 static void Require(bool condition, string message)

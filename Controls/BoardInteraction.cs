@@ -44,6 +44,19 @@ internal sealed class BoardInteraction(BoardEditor editor, AudioService? audio =
         _ => ResizeHandle.None
     };
 
+    internal bool PressWidgetDuringPeek(Point point)
+    {
+        if (Mode != InteractionMode.Idle || editor.HitTest(Camera.ScreenToWorld(point)) is not { } widget
+            || HitTestWidget(widget, point, clickCount: 1) is not { } zone)
+            return false;
+
+        _pressedZone = zone with { BringToFront = false };
+        _pressedWidget = widget;
+        Mode = InteractionMode.WidgetPress;
+        zone.Preview?.Invoke(point);
+        return true;
+    }
+
     internal void Press(Point point, bool middleButton, int clickCount, bool extendSelection = false,
         bool moveStageOnly = false)
     {
