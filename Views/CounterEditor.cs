@@ -58,7 +58,9 @@ internal sealed class CounterEditor : Window
             var maximum = Input("Maximum", state.Maximum.ToString(CultureInfo.CurrentCulture));
             var step = Input("Step", state.Step.ToString(CultureInfo.CurrentCulture));
             var reset = Input("Reset value", state.ResetValue.ToString(CultureInfo.CurrentCulture));
-            var accent = Input("Accent color", Color.FromUInt32(state.Accent).ToString());
+            var accent = new RgbColorPicker(Color.FromUInt32(state.Accent), "Accent color");
+            fields.Children.Add(new TextBlock { Text = "Accent color" });
+            fields.Children.Add(accent);
             var mode = new ComboBox
             {
                 ItemsSource = new[] { "Numerical counter", "Progress bar", "Progress clock" },
@@ -89,7 +91,7 @@ internal sealed class CounterEditor : Window
                     Report("Use whole numbers, a minimum no greater than the maximum, and a positive step.");
                     return;
                 }
-                if (!Color.TryParse(accent.Text?.Trim() ?? "", out var color))
+                if (!accent.TryGetColor(out var color))
                 {
                     Report("Enter a color name or a hex color such as #62C3AD.");
                     return;

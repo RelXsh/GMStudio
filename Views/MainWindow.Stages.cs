@@ -92,7 +92,7 @@ public partial class MainWindow
     {
         var current = stage?.Style ?? StageObject.DefaultStyle;
         var title = new TextBox { Text = current.Title };
-        var color = new TextBox { Text = Color.FromUInt32(current.Color).ToString() };
+        var color = new RgbColorPicker(Color.FromUInt32(current.Color), "Stage color");
         var hotkey = new ComboBox
         {
             ItemsSource = new[] { "None", "1", "2", "3", "4", "5", "6", "7", "8", "9" },
@@ -147,10 +147,10 @@ public partial class MainWindow
                 return;
             }
 
-            if (!Color.TryParse(color.Text?.Trim() ?? string.Empty, out var selectedColor))
+            if (!color.TryGetColor(out var selectedColor))
             {
                 ShowError("Enter a color name or a hex color such as #6587CC.");
-                color.Focus();
+                color.FocusColorInput();
                 return;
             }
 
