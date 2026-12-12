@@ -47,7 +47,13 @@ internal sealed class BoardRenderer(Camera2D camera, AudioService? audio = null)
 
         foreach (var obj in objects)
         {
-            if (obj is not StageObject)
+            if (obj is not (StageObject or ImageObject { IsMini: true }))
+                yield return obj;
+        }
+
+        foreach (var obj in objects)
+        {
+            if (obj is ImageObject { IsMini: true })
                 yield return obj;
         }
     }
@@ -66,7 +72,14 @@ internal sealed class BoardRenderer(Camera2D camera, AudioService? audio = null)
                 _noteRenderer.Draw(context, note, bounds, _camera.Zoom * note.LayoutScale);
             else if (obj is ImageObject image)
             {
-                if (image.Crop is { } crop)
+                if (image.IsMini)
+                {
+                    Rect circle = ImageObject.CenterSquare(bounds);
+                    Rect source = ImageObject.CenterSquare(image.VisiblePixels.SourceBounds(image.Bitmap));
+                    using var clip = context.PushGeometryClip(new EllipseGeometry(circle));
+                    context.DrawImage(image.Bitmap, source, circle);
+                }
+                else if (image.Crop is { } crop)
                     context.DrawImage(image.Bitmap, crop.SourceBounds(image.Bitmap), bounds);
                 else
                     context.DrawImage(image.Bitmap, bounds);

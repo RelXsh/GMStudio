@@ -18,6 +18,7 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
     private const int ImageCropVersion = 4;
     private const int CounterVersion = 5;
     private const int AudioVersion = 6;
+    private const int MiniVersion = 7;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -35,7 +36,7 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
                 obj.Size.Width, obj.Size.Height),
             TextNoteObject note => new BoardItem(note.Id, "textNote", note.Position.X, note.Position.Y,
                 note.Size.Width, note.Size.Height, note.Text),
-            ImageObject image => new BoardItem(image.Id, "image", image.Position.X, image.Position.Y,
+            ImageObject image => new BoardItem(image.Id, image.IsMini ? "mini" : "image", image.Position.X, image.Position.Y,
                 image.Size.Width, image.Size.Height, ImageData: image.Data, IsLocked: image.IsLocked, Crop: image.Crop),
             InitiativeTrackerObject tracker => new BoardItem(tracker.Id, "initiativeTracker", tracker.Position.X,
                 tracker.Position.Y, tracker.Size.Width, tracker.Size.Height, Tracker: tracker.State),
@@ -52,7 +53,8 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
                 audio.Size.Width, audio.Size.Height, Audio: audio.Settings),
             _ => throw new InvalidDataException("The board contains an unsupported object type.")
         }) with { LayoutScale = obj.LayoutScale }).ToArray();
-        int version = items.Any(item => item.Audio != null) ? AudioVersion
+        int version = items.Any(item => item.Type == "mini") ? MiniVersion
+            : items.Any(item => item.Audio != null) ? AudioVersion
             : items.Any(item => item.Counter != null) ? CounterVersion
             : items.Any(item => item.Crop != null) ? ImageCropVersion
             : items.Any(item => item.Stage != null) ? StagesVersion
@@ -78,7 +80,7 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
             {
                 "rectangle" => new RectangleObject { Id = id },
                 "textNote" => new TextNoteObject { Id = id, Text = item.Text! },
-                "image" => new ImageObject(item.ImageData!, item.Crop) { Id = id, IsLocked = item.IsLocked },
+                "image" or "mini" => new ImageObject(item.ImageData!, item.Crop, item.Type == "mini") { Id = id, IsLocked = item.IsLocked },
                 "initiativeTracker" => new InitiativeTrackerObject { Id = id, State = item.Tracker! },
                 "diceTray" => new DiceTrayObject { Id = id },
                 "enemyStatBlock" => new EnemyStatBlockObject { Id = id, State = item.Enemy!.CreateState() },
@@ -130,7 +132,7 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
 
     private void Validate()
     {
-        if (Version is < OriginalVersion or > AudioVersion)
+        if (Version is < OriginalVersion or > MiniVersion)
             throw new InvalidDataException($"Unsupported board file version ({Version}).");
         if (Camera == null || !ValidCoordinate(Camera.X) || !ValidCoordinate(Camera.Y)
             || !double.IsFinite(Camera.Zoom) || Camera.Zoom is < 0.1 or > 5)
@@ -152,9 +154,11 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
 
             if (item.Type == "textNote" && item.Text == null)
                 throw new InvalidDataException("A text note is missing its text.");
-            if (item.Type == "image" && (item.ImageData == null || item.ImageData.Length is <= 0 or > BoardImage.MaximumBytes))
+            if (item.Type == "mini" && (Version < MiniVersion || item.Width != item.Height))
+                throw new InvalidDataException("A mini has invalid dimensions or file version.");
+            if ((item.Type is "image" or "mini") && (item.ImageData == null || item.ImageData.Length is <= 0 or > BoardImage.MaximumBytes))
                 throw new InvalidDataException("An embedded image is missing or exceeds 20 MiB.");
-            if (item.Crop != null && (item.Type != "image" || Version < ImageCropVersion))
+            if (item.Crop != null && (item.Type is not ("image" or "mini") || Version < ImageCropVersion))
                 throw new InvalidDataException("An image crop is stored in an unsupported format.");
             if (item.Type == "initiativeTracker" && (item.Tracker?.IsValid() != true
                 || !item.FitsLayout(InitiativeTrackerObject.MinimumWidth, InitiativeTrackerObject.MinimumHeight)))
@@ -176,7 +180,7 @@ internal sealed record BoardDocument(int Version, BoardCamera Camera, BoardItem[
             if (item.Type == "audio" && (Version < AudioVersion || item.Audio?.IsValid() != true
                 || !item.FitsLayout(AudioObject.MinimumWidth, AudioObject.MinimumHeight)))
                 throw new InvalidDataException("An audio widget contains invalid settings or dimensions.");
-            if (item.Type is not ("rectangle" or "textNote" or "image" or "initiativeTracker" or "diceTray" or "enemyStatBlock" or "stage" or "counter" or "audio"))
+            if (item.Type is not ("rectangle" or "textNote" or "image" or "mini" or "initiativeTracker" or "diceTray" or "enemyStatBlock" or "stage" or "counter" or "audio"))
                 throw new InvalidDataException($"Unsupported board object type ({item.Type}).");
         }
     }

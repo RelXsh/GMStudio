@@ -179,11 +179,13 @@ public partial class MainWindow : Window
         Board.Focus();
     }
 
-    private Task AddImageAsync() => RunFileActionAsync(async () =>
+    private Task AddImageAsync() => AddImageAsync(isMini: false);
+
+    private Task AddImageAsync(bool isMini) => RunFileActionAsync(async () =>
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Add image",
+            Title = isMini ? "Add portrait / mini" : "Add image",
             AllowMultiple = false,
             FileTypeFilter = [new FilePickerFileType("PNG or JPEG image") { Patterns = ["*.png", "*.jpg", "*.jpeg"] }]
         });
@@ -191,7 +193,11 @@ public partial class MainWindow : Window
             return;
 
         await using var stream = await files[0].OpenReadAsync();
-        Board.AddImage(await BoardImage.ReadAsync(stream));
+        byte[] data = await BoardImage.ReadAsync(stream);
+        if (isMini)
+            Board.AddMini(data);
+        else
+            Board.AddImage(data);
     });
 
     private void AddNote() => OpenNoteEditor(Board.CreateNoteDraft(), isNew: true);

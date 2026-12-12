@@ -256,7 +256,7 @@ internal sealed class BoardEditor
         ImageCrop? beforeCrop = image.Crop;
         Size beforeSize = image.Size;
         double scale = Math.Min(beforeSize.Width / before.Width, beforeSize.Height / before.Height);
-        var afterSize = new Size(crop.Width * scale, crop.Height * scale);
+        var afterSize = image.IsMini ? beforeSize : new Size(crop.Width * scale, crop.Height * scale);
         image.SetCrop(crop, afterSize);
         RecordEdit(new BoardEdit(() => image.SetCrop(beforeCrop, beforeSize), () => image.SetCrop(crop, afterSize)));
     }

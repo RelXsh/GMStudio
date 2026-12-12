@@ -25,6 +25,7 @@ public partial class MainWindow
             "Edit a note with F2 or double-click"),
         new("image", "Image or map", "art picture png jpeg", AddImageAsync,
             "Double-click an unlocked image to crop it, or press L to lock or unlock it"),
+        new("mini", "Portrait / Mini", "token circular character image pawn", () => AddImageAsync(isMini: true)),
         new("initiativeTracker", "Initiative tracker", "combat turn roster", AddInitiativeTrackerAsync),
         new("diceTray", "Dice tray", "roll d4 d6 d8 d10 d12 d20 d100", Immediate(Board.AddDiceTray)),
         new("enemyStatBlock", "Enemy stat block", "monster portrait properties", AddEnemyAsync),

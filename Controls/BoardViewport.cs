@@ -392,6 +392,8 @@ public class BoardViewport : Control
 
     internal void AddImage(byte[] data) => AddObject(new ImageObject(data));
 
+    internal void AddMini(byte[] data) => AddObject(new ImageObject(data, isMini: true));
+
     internal void CropImage(ImageObject image, ImageCrop crop)
     {
         if (!IsInteracting)
